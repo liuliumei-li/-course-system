@@ -1,0 +1,26 @@
+"""问答接口的请求/响应模型。"""
+
+from pydantic import BaseModel, Field
+
+
+class AskRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=500, description="学生问题")
+    course_id: int = Field(description="限定课程，检索与引用都基于它")
+    # 可空：不传就新建会话；传了就在该会话里继续（M3-2 做多轮时用）
+    conversation_id: int | None = Field(default=None, description="会话 id，可空")
+
+
+class SourceRef(BaseModel):
+    chunk_id: str
+    doc_name: str
+    page_no: int
+    score: float
+
+
+class AskResponse(BaseModel):
+    conversation_id: int
+    message_id: int
+    answer: str
+    refused: bool                    # 是否因"资料里没有"而拒答
+    latency_ms: int                  # 端到端耗时，M5 统计用
+    sources: list[SourceRef]         # 拒答时为空列表

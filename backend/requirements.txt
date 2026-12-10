@@ -1,0 +1,28 @@
+# 后端依赖（已在 Python 3.14.8 / Windows 上验证通过）
+# 安装：pip install -r requirements.txt
+# 精确版本见 requirements.lock.txt（pip freeze 产物，提交它以保证环境可复现）
+
+# ---- Web ----
+fastapi==0.166.0
+uvicorn[standard]==0.56.0
+pydantic-settings==2.16.4
+python-multipart==0.0.34
+httpx==0.29.0
+
+# ---- 数据库 ----
+SQLAlchemy==2.1.10
+
+# ---- RAG 编排 ----
+langchain==1.5.3
+langchain-core==1.9.3
+langchain-openai==1.8.8
+langchain-chroma==1.2.0
+chromadb==1.5.9
+
+# M1 起按需追加：
+#   pymupdf            PDF 解析（保留页码）
+#   python-pptx        PPT 解析
+#   python-docx        Word 解析
+#   jieba             中文分词（BM25 / 关键词检索）
+#   rank-bm25         关键词检索
+#   alembic           数据库迁移

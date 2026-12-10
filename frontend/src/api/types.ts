@@ -1,0 +1,114 @@
+/**
+ * 与后端 app/schemas/*.py 一一对应的 TypeScript 类型。
+ *
+ * 为什么手写而不用工具生成（比如 openapi-typescript）：
+ * 项目规模小，手写更快、更可控，而且写的过程会逼你读一遍后端 schema。
+ * 如果后端模型涨到 30 个以上，再换自动生成才划算。
+ *
+ * 约定：改后端字段 → 先改这里 → 再看编译报错 → 顺着报错改组件。
+ * 这样类型系统会帮你找出所有需要同步修改的地方。
+ */
+
+/** 课程。对应后端 CourseOut。 */
+export interface Course {
+  id: number
+  name: string
+  code: string
+  /** 可能为空字符串，后端默认值就是 "" */
+  description: string
+  /**
+   * 时间统一用 string 而不是 Date。
+   * 原因：JSON 里没有日期类型，axios 解析出来是字符串；
+   * 显示时再 new Date(...) 转，需要格式化时再说。
+   */
+  created_at: string
+}
+
+/** 新建课程的入参。对应后端 CourseCreate。 */
+export interface CourseCreate {
+  name: string
+  code: string
+  /** 可选：不传后端会用默认值 "" */
+  description?: string
+}
+
+/**
+ * 文档索引状态机。
+ * 用联合类型而不是 string，好处是写 switch 时编辑器会提示所有可能值，
+ * 也防止把 'indexd' 这种拼写错误悄悄放过。
+ */
+export type DocumentStatus =
+  | 'pending'   // 已上传，等后台任务开始
+  | 'parsing'   // 正在解析 PDF
+  | 'indexing'  // 正在向量化并写入向量库
+  | 'indexed'   // 完成，可被检索
+  | 'failed'    // 失败，原因在 error_msg
+
+/** 文档。对应后端 DocumentOut。 */
+export interface DocumentItem {
+  id: number
+  course_id: number
+  /** 用户上传时的原始文件名，引用里显示的就是它 */
+  filename: string
+  file_type: string
+  page_count: number
+  chunk_count: number
+  status: DocumentStatus
+  /** 失败原因，成功时是空字符串 */
+  error_msg: string
+  created_at: string
+  /**
+   * 只有索引成功才有值。
+   * 用 `| null` 而不是可选 `?`：后端明确返回 null（JSON 里有这个键），
+   * 而不是这个键不存在。两者的区别在严格模式下会被检查出来。
+   */
+  indexed_at: string | null
+}
+
+/** 引用来源。对应后端 SourceRef。 */
+export interface SourceRef {
+  /** 形如 "1:23"，即 文档id:块序号，可用于精确定位 */
+  chunk_id: string
+  /** 文档名（不含 .pdf 后缀），用于显示《xxx》第N页 */
+  doc_name: string
+  /** 出处页码，1-based */
+  page_no: number
+  /** 余弦相似度，0–1，越大越相关。M4-3 会用它画相关度条 */
+  score: number
+}
+
+/** 非流式问答的返回。对应后端 AskResponse。 */
+export interface AskResponse {
+  conversation_id: number
+  message_id: number
+  answer: string
+  /** true 表示"资料里没有"，此时 answer 是固定拒答文案 */
+  refused: boolean
+  latency_ms: number
+  /** 拒答时为空数组 */
+  sources: SourceRef[]
+}
+
+/** 会话。对应后端 ConversationOut。 */
+export interface Conversation {
+  id: number
+  course_id: number
+  /** 标题取首次提问的前 20 字 */
+  title: string
+  created_at: string
+}
+
+/** 消息。对应后端 MessageOut。 */
+export interface Message {
+  id: number
+  /**
+   * 只有两个值。用字面量联合类型，模板里 v-if="m.role === 'assistant'" 时
+   * TypeScript 能帮你排除拼错的情况。
+   */
+  role: 'user' | 'assistant'
+  content: string
+  /** assistant 才有；拒答或用户消息时为 null */
+  sources: SourceRef[] | null
+  latency_ms: number | null
+  created_at: string
+}

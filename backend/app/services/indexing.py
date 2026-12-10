@@ -1,0 +1,108 @@
+"""索引编排：把一个 Document 从 pending 推到 indexed。
+
+这是 M1 唯一"既写关系库又写向量库"的地方，所以顺序很讲究：
+
+    解析 → 切块 → 写 chunks（关系库，事实） → 向量化 → 写向量库（可重建的缓存）
+
+关系库是事实来源，向量库是派生数据。任何一步失败，只要 chunks 还在，
+就能从 chunks 重建向量，不用重新解析 PDF。
+"""
+
+from datetime import datetime
+
+from app.core.config import get_settings
+from app.db.models import Chunk, Document
+from app.db.session import SessionLocal
+from app.services import vector_store
+from app.services.chunking import chunk_document
+from app.services.embedding import embed_in_batches
+from app.services.parsing.pdf import parse_pdf
+
+settings = get_settings()
+
+# 送去 embedding 的文本带出处前缀：模型看到"《xx》第3页"，
+# 回答时更容易生成正确页码引用。数据库里存的是不带前缀的干净原文。
+PREFIX = "《{doc_name}》第{page}页\n"
+
+
+def _fail(session, document_id: int, exc: Exception) -> None:
+    """统一失败处理：状态转 failed，错误信息截断。"""
+    session.rollback()
+    document = session.get(Document, document_id)
+    if document is not None:
+        document.status = "failed"
+        document.error_msg = f"{type(exc).__name__}: {exc}"[:500]
+        session.commit()
+
+
+def index_document(document_id: int) -> None:
+    """后台任务入口。自己开 session，绝不复用请求上下文的 session。"""
+    session = SessionLocal()
+    try:
+        document = session.get(Document, document_id)
+        if document is None:
+            return
+
+        # ---------- 1. 解析 ----------
+        document.status = "parsing"
+        session.commit()
+
+        pages = parse_pdf(document.stored_path)
+        chunks, skipped = chunk_document(pages, settings.chunk_size, settings.chunk_overlap)
+        if not chunks:
+            raise ValueError(f"没有解析出任何文本（跳过页：{skipped}），可能是扫描版 PDF")
+
+        # ---------- 2. 写关系库（先清旧块，保证重建幂等） ----------
+        session.query(Chunk).filter(Chunk.document_id == document.id).delete()
+        session.add_all(
+            [
+                Chunk(
+                    document_id=document.id,
+                    course_id=document.course_id,
+                    page_no=chunk.page_no,
+                    chunk_index=chunk.chunk_index,
+                    content=chunk.text,       # 干净原文，无前缀
+                    char_len=len(chunk.text),
+                )
+                for chunk in chunks
+            ]
+        )
+        document.page_count = len(pages)
+        document.chunk_count = len(chunks)
+        document.status = "indexing"
+        session.commit()
+
+        # ---------- 3. 向量化 ----------
+        doc_name = document.filename.rsplit(".", 1)[0]
+        texts = [
+            PREFIX.format(doc_name=doc_name, page=chunk.page_no) + chunk.text
+            for chunk in chunks
+        ]
+        vectors = embed_in_batches(texts)
+
+        # ---------- 4. 写向量库（先删该文档旧向量，再整批写） ----------
+        vector_store.upsert_chunks(
+            document.id,
+            [
+                {
+                    "course_id": document.course_id,
+                    "page_no": chunk.page_no,
+                    "chunk_index": chunk.chunk_index,
+                    "doc_name": doc_name,
+                    "text": text,
+                    "embedding": vector,
+                }
+                for chunk, text, vector in zip(chunks, texts, vectors)
+            ],
+        )
+
+        # ---------- 5. 收尾 ----------
+        document.status = "indexed"
+        document.indexed_at = datetime.now()
+        document.error_msg = ""
+        session.commit()
+
+    except Exception as exc:  # noqa: BLE001 —— 后台任务必须吞掉所有异常
+        _fail(session, document_id, exc)
+    finally:
+        session.close()

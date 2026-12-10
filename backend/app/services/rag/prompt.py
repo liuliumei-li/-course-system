@@ -1,0 +1,50 @@
+"""Prompt 组装。单独成文件，是因为改 prompt 的频率远高于改代码逻辑。"""
+
+from typing import Any
+
+SYSTEM_PROMPT = """你是软件工程课程的助教，只依据给定的资料片段回答学生问题。
+
+必须遵守：
+1. 只能使用资料片段中明确出现的信息，不得引入资料之外的知识，不得推测。
+2. 每个关键结论后面用 [编号] 标注出处，编号对应资料片段的序号，可标注多个，如 [1][3]。
+3. 如果资料不足以回答，直接输出"资料中未涉及相关内容"，不要编造，也不要泛泛而谈。
+4. 用简洁的中文回答：先给结论，再给依据，不要大段照抄原文。
+5. 若提供了历史对话，它只用于理解代词和上下文；引用编号始终以本次资料片段为准。"""
+
+
+def _strip_prefix(text: str) -> str:
+    """去掉片段首行的《文档名》第N页前缀（出处改由 [编号] 标注）。"""
+    first, sep, rest = text.partition("\n")
+    if sep and first.startswith("《") and "第" in first and first.endswith("页"):
+        return rest
+    return text
+
+
+def format_context(hits: list[dict[str, Any]]) -> str:
+    blocks = []
+    for index, hit in enumerate(hits, start=1):
+        blocks.append(
+            f"[{index}] {hit['doc_name']} 第{hit['page_no']}页\n{_strip_prefix(hit['text'])}"
+        )
+    return "\n\n".join(blocks)
+
+
+def build_user_message(question: str, hits: list[dict[str, Any]]) -> str:
+    return f"【资料片段】\n{format_context(hits)}\n\n【学生问题】\n{question}"
+
+
+def build_messages(
+    question: str, hits: list[dict[str, Any]], history: list[dict[str, str]] | None = None
+) -> list[tuple[str, str]]:
+    """拼出完整的消息列表，供 ChatOpenAI 直接消费。
+
+    history 里只放"之前几轮对话"，当前问题永远作为最后一条 human 消息，
+    资料片段也只在最后一条里出现——历史里重复塞资料会迅速吃光上下文。
+    """
+    messages: list[tuple[str, str]] = [("system", SYSTEM_PROMPT)]
+    for item in history or []:
+        # LangChain 的对话角色是 human / ai，不是 user / assistant
+        role = "human" if item["role"] == "user" else "ai"
+        messages.append((role, item["content"]))
+    messages.append(("human", build_user_message(question, hits)))
+    return messages

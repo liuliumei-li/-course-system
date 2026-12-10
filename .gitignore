@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# env
+.env
+.env.*
+!.env.example
+
+# 数据与产物
+*.db
+*.sqlite3
+storage/
+.tmp/
+.piptmp/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# Node
+node_modules/
+dist/
+.npm-cache/
+*.local
+
+# OS
+.DS_Store
+Thumbs.db
