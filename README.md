@@ -2,9 +2,9 @@
 
 面向课程学习的 RAG 应用：把课程资料（课件 / 教材 / 讲义）建成知识库，学生提问时先检索相关片段、再基于片段作答，并给出出处（文档名 + 页码）。
 
-**技术栈**：Vue 3 + FastAPI + LangChain + Embedding（Ollama）+ Chroma + SQLite
+**技术栈**：Vue 3 + FastAPI + LangChain + DeepSeek + Ollama Embedding + numpy 向量检索 + SQLite
 
-> 完整设计与实施计划见 [docs/项目路线图.md](docs/项目路线图.md)。
+> 完整设计与实施计划见 [docs/项目路线图.md](docs/项目路线图.md)，M1 的逐步实现见 [docs/M1-数据与索引.md](docs/M1-数据与索引.md)。
 
 ---
 
@@ -13,14 +13,28 @@
 | 里程碑 | 状态 | 说明 |
 |---|---|---|
 | M0 骨架与环境 | ✅ 完成 | 前后端可运行、`/api/health` 自检、依赖装齐并验证 |
-| M1 数据与索引 | ⬜ 待开始 | 课程/文档 CRUD、PDF 解析、切块、向量化入库 |
-| M2 检索 | ⬜ | `/api/search` 返回带出处的片段 |
-| M3 问答 | ⬜ | `/api/chat` + SSE 流式 + 引用 |
-| M4 前端页面 | ⬜ | 课程/上传/对话/历史 |
-| M5 优化与评测 | ⬜ | 混合检索、重排、Recall@K |
-| M6 收尾 | ⬜ | README、演示、答辩材料 |
+| M1 数据与索引 | ✅ 完成 | PDF 解析（保留页码）、行合并、按页切块、Ollama 向量化、向量入库 |
+| M2 检索 | ✅ 完成 | `/api/search` 返回带出处的片段，支持课程隔离与 `top_k` |
+| M3 问答 | ✅ 完成 | `/api/chat` + `/api/chat/stream`，引用标注、阈值拒答、多轮历史 |
+| M4 前端页面 | 🚧 进行中 | 课程页已完成；文档上传、对话页、历史侧栏待做 |
+| M5 优化与评测 | ⬜ 待开始 | 混合检索、重排、查询改写、Recall@K |
+| M6 收尾 | ⬜ | README 定稿、演示脚本、答辩材料 |
 
-已验证版本（Python 3.14.8 / Node 24）：FastAPI 0.166、SQLAlchemy 2.1、LangChain 1.5.3、langchain-core 1.9.3、langchain-openai 1.8.8、Chroma 1.5.9、Vue 3.5、Vite 8.4、Element Plus 2.14。
+**功能现状**
+
+- 已经能用：建课程 → 上传 PDF → 自动解析切块向量化 → 按课程检索 → 基于资料问答（带 `[1][2]` 引用、无关问题拒答、流式输出、多轮追问）
+- 还不能用：网页上的文档上传与进度、网页上的对话界面、会话历史列表（这些是 M4 剩余部分）
+
+已验证版本（Python 3.14.8 / Node 24.16）：FastAPI 0.166、SQLAlchemy 2.1.10、LangChain 1.5.3、langchain-core 1.9.3、langchain-openai 1.8.8、Vue 3.5、Vite 8.4、Element Plus 2.14。
+
+**实测基线**（70 页课件，16221 字，70 个知识块）
+
+| 指标 | 数值 |
+|---|---|
+| 相关问题命中 | top-1 命中正确页，余弦 0.68 |
+| 无关问题最高分 | 0.318 → 拒答阈值取 0.40 |
+| 检索延迟 | ~100ms（Ollama 模型已加载） |
+| 流式首字延迟 | 0.7–0.9s（热）；冷启动约 5s，已用 `keep_alive` 缓解 |
 
 ---
 
@@ -29,21 +43,50 @@
 ```
 course_system/
 ├─ backend/
+│  ├─ .env.example                 # 复制为 .env 后填写密钥
+│  ├─ requirements.txt / .lock.txt # 直接依赖 + pip freeze 锁版
 │  ├─ app/
-│  │  ├─ main.py            # FastAPI 入口（CORS / 路由挂载 / 启动建表）
-│  │  ├─ core/config.py     # 全部配置项（.env）
-│  │  ├─ db/session.py      # engine / SessionLocal / Base / get_db
-│  │  ├─ api/router.py      # 路由汇总
-│  │  ├─ api/routes/        # health.py，后续 courses / documents / chat / search
-│  │  └─ services/          # M1 起：parsing / chunking / embedding / vector_store / rag
-│  ├─ .env.example          # 复制为 .env 后填写
-│  ├─ requirements.txt
-│  └─ requirements.lock.txt
+│  │  ├─ main.py                   # FastAPI 入口（CORS / 路由挂载 / 启动建表）
+│  │  ├─ core/config.py            # 全部配置项，从 .env 读取
+│  │  ├─ db/
+│  │  │  ├─ session.py             # engine / SessionLocal / Base / get_db / 外键 PRAGMA
+│  │  │  ├─ base.py                # 模型聚合入口
+│  │  │  └─ models.py              # 六张表：users/courses/documents/chunks/conversations/messages
+│  │  ├─ api/
+│  │  │  ├─ router.py              # 路由汇总
+│  │  │  └─ routes/                # health / courses / documents / search / chat / conversations
+│  │  ├─ schemas/                  # pydantic 请求响应模型，按领域拆分
+│  │  └─ services/
+│  │     ├─ parsing/pdf.py         # PDF → TextPage（保留页码）
+│  │     ├─ parsing/clean.py       # 版面行 → 语义段落
+│  │     ├─ chunking.py            # 按页切块，绝不跨页
+│  │     ├─ embedding.py           # Ollama 批量编码
+│  │     ├─ vector_store.py        # 向量库封装（upsert / query / delete）
+│  │     ├─ indexing.py            # 索引编排 + 状态机
+│  │     └─ rag/                   # retriever / prompt / chain
+│  ├─ scripts/                     # 一次性与诊断脚本（不属于产品代码）
+│  │  ├─ check_env.py              # 环境自检：库 / Ollama / DeepSeek
+│  │  ├─ check_db.py               # 表结构、索引、外键是否生效
+│  │  ├─ try_index.py              # 单文档离线索引与检索验证
+│  │  ├─ try_stream.py             # 消费 SSE，打印首字延迟与事件顺序
+│  │  └─ probe_llm.py / probe_usage.py / probe_lc.py   # 延迟定位用
+│  └─ storage/                     # git 忽略
+│     ├─ course_system.db          # SQLite
+│     ├─ vectors.npz / vectors_meta.json   # 向量与元数据
+│     ├─ uploads/{course_id}/      # 上传的原文件
+│     └─ samples/                  # 测试用课件
 ├─ frontend/
-│  ├─ src/api/              # axios 客户端
-│  ├─ src/router/ views/    # 页面
-│  └─ vite.config.ts        # /api 代理到 127.0.0.1:8000
-└─ docs/项目路线图.md
+│  ├─ src/
+│  │  ├─ api/                      # client.ts / types.ts / course.ts / system.ts
+│  │  ├─ views/                    # CoursesView.vue / HomeView.vue
+│  │  ├─ router/index.ts
+│  │  ├─ App.vue  main.ts  styles/
+│  │  └─ env.d.ts
+│  ├─ vite.config.ts               # /api 代理到 127.0.0.1:8000
+│  ├─ tsconfig.json
+│  └─ package.json
+├─ docs/
+└─ README.md
 ```
 
 ---
@@ -52,7 +95,7 @@ course_system/
 
 ### 0. 前置
 
-- Python 3.14（本机已装）；Node 24
+- Python 3.14、Node 24
 - Ollama 已安装，且拉取了 embedding 模型：
 
 ```powershell
@@ -63,19 +106,22 @@ ollama list                        # 确认模型在列表中
 
 - DeepSeek API Key（[platform.deepseek.com](https://platform.deepseek.com)）
 
-### 1. 后端
+### 1. 后端（窗口 A，保持运行）
 
 ```powershell
 cd backend
 copy .env.example .env        # 然后编辑 .env，填入 LLM_API_KEY
-.\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m uvicorn app.main:app --reload --port 8000
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe scripts\check_env.py    # 三项都应为 PASS
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
+
+看到 `Application startup complete.` 才算起来。
 
 - 健康检查：<http://127.0.0.1:8000/api/health>
 - 接口文档：<http://127.0.0.1:8000/docs>
 
-### 2. 前端
+### 2. 前端（窗口 B）
 
 ```powershell
 cd frontend
@@ -83,15 +129,71 @@ npm install
 npm run dev
 ```
 
-打开 <http://localhost:5173> ，首页会显示后端健康状态（数据库、Ollama、模型配置）。
+打开 <http://localhost:5173> ，会自动跳到课程页。
 
-> 注意用 `localhost:5173` 访问；Vite 8 默认只监听 `localhost`（IPv6 `::1`），直接用 `127.0.0.1:5173` 可能连不上。
+> 用 `localhost:5173` 访问；Vite 8 默认只监听 `localhost`（IPv6 `::1`），用 `127.0.0.1:5173` 可能连不上。
+
+### 3. 第一次使用
+
+1. 课程页新建一门课程（如「软件工程 / SE2026」）
+2. 打开 <http://127.0.0.1:8000/docs> → `POST /api/courses/{course_id}/documents` → Try it out → 选 PDF → Execute
+3. 轮询 `GET /api/documents/{id}`，等 `status` 变成 `indexed`
+4. 调 `POST /api/chat` 提问，或 `python scripts/try_stream.py "你的问题" 1` 看流式输出
+
+---
+
+## 接口一览
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/health` | 健康检查（库 / Ollama / 模型配置） |
+| POST / GET | `/api/courses` | 新建 / 列出课程 |
+| POST | `/api/courses/{id}/documents` | 上传文档并触发后台索引（202） |
+| GET | `/api/courses/{id}/documents` | 课程下的文档列表与索引状态 |
+| GET | `/api/documents/{id}` | 单文档状态（前端轮询） |
+| POST | `/api/search` | 纯检索，不生成回答 |
+| POST | `/api/chat` | 问答（非流式） |
+| POST | `/api/chat/stream` | 问答（SSE 流式） |
+| GET | `/api/conversations` | 会话列表 |
+| GET | `/api/conversations/{id}/messages` | 会话消息明细 |
+
+SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）→ `done`（message_id / latency / refused）。
+
+---
+
+## 实现要点
+
+1. **页码优先**：切块绝不跨页，`page_no` 从 1 开始，保证「点击出处跳原文第 N 页」永不偏移。
+2. **前缀只在链路上拼**：数据库存干净原文；送 embedding 与送 prompt 时才拼 `《文档名》第N页`，前端高亮仍能精确匹配原文。
+3. **关系库是事实，向量库是缓存**：先写 `chunks` 再写向量，任一步失败都能从 `chunks` 重建向量，不必重新解析 PDF。
+4. **两级质量闸门**：检索分数低于 `MIN_RELEVANCE_SCORE`（0.40）直接拒答，不调模型——省时省钱，更重要的是不给编造的机会。
+5. **同步路由而非 async**：embedding 与 LLM 都是阻塞网络调用，写成 `def` 由 FastAPI 丢进线程池，避免卡住事件循环。
 
 ---
 
 ## 注意事项
 
-1. **解释器选 `backend/.venv`**：项目根目录那个 `.venv` 是早期创建的，其目录权限不允许当前用户写入（pip 会报 Permission denied），已弃用。请在 PyCharm 里把解释器指到 `backend\.venv\Scripts\python.exe`，并可以顺手删掉根目录的 `.venv` 和 `.idea` 之外的旧配置。
-2. **`.env` 不要提交**：已在 `.gitignore` 中排除。`/api/health` 只回显"是否已配置 Key"，不会泄露密钥。
+1. **解释器选 `backend/.venv`**：项目根目录曾有一个 `.venv`，其目录权限不允许当前用户写入（pip 报 Permission denied），已弃用。
+2. **`.env` 不要提交**：已在 `.gitignore` 中排除，`/api/health` 只回显「是否已配置 Key」。
 3. **依赖锁定**：改依赖后执行 `pip freeze > requirements.lock.txt`，保证换机器可复现。
-4. **换 embedding 模型**：必须同时改 `EMBEDDING_DIM` 并重建整个向量库，否则检索结果会错乱。
+4. **换 embedding 模型**：必须同时改 `EMBEDDING_DIM`，并删除 `storage/vectors.npz`、`vectors_meta.json` 与 `chunks` 表内容后重建索引，否则向量空间不一致，检索会静默变差。
+5. **改 `.env` 必须重启 uvicorn**：`--reload` 只监听 `.py`，且 `get_settings()` 带 `lru_cache`，不重启不生效。
+6. **PowerShell 5.1 发中文 JSON**：`Invoke-RestMethod -Body` 直接传字符串会按 GBK 编码（中文变 `????`），必须转成 UTF-8 字节：
+   ```powershell
+   $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+   Invoke-RestMethod -Uri ... -Method Post -Body $bytes -ContentType "application/json; charset=utf-8"
+   ```
+
+---
+
+## 已知取舍
+
+**向量库为自实现（numpy 暴力余弦检索），未使用 Chroma。**
+
+初期选用 Chroma，但其 Rust SQLite 后端在本机安全策略下无法打开数据库（`sqlx code 14`，多路径、全新目录均复现），与代码无关。权衡后改为自实现：
+
+- 千级 chunk 规模下延迟 < 1ms，完全够用；
+- 零外部依赖、零文件锁，可解释性强（`vectors.npz` + JSON 元数据，可直接打开检查）；
+- 代价是万级以上规模需要换成 HNSW 类索引，已封装为 `vector_store.py` 的四个函数，替换成本低。
+
+M5 计划与 FAISS 做一次对比实验，作为「自实现 vs 工业库」的评测素材。
