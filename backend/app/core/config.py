@@ -67,6 +67,13 @@ class Settings(BaseSettings):
     rrf_vector_weight: float = 1.0
     rrf_bm25_weight: float = 0.1
 
+    # ---- 查询改写 ----
+    # 实测：盲改写零收益且损害拒答（详见 README「尝试与取舍」），默认关闭。
+    # 保留代码与开关，便于在课程术语表就绪后重新实验
+    query_rewrite: bool = False
+    # 改写时带几条历史消息，用于补全"它""这个"这类指代；0 表示不带
+    rewrite_history_turns: int = 2
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

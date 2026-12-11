@@ -20,6 +20,10 @@ from sqlalchemy import select
 from app.db.models import Chunk, Document
 from app.db.session import SessionLocal
 
+# jieba 默认会往 stderr 打 "Building prefix dict..."，在 PowerShell 里会被
+# 当成错误输出（红色），噪音很大。20 = INFO 以上才输出，等于静默加载过程。
+jieba.setLogLevel(20)
+
 # 分词时丢掉的东西：纯标点、纯空白、单字虚词
 _STOPWORDS = set(
     "的 了 是 和 与 或 在 对 把 被 而 及 等 中 上 下 一个 一种 进行 可以 需要 通过 "

@@ -83,7 +83,7 @@ def ask(payload: AskRequest, db: Session = Depends(get_db)) -> AskResponse:
     conversation = _get_or_create_conversation(db, payload)
     history = _load_history(db, conversation.id)   # 先取历史，再存本次问题
 
-    hits = retrieve(payload.query, payload.course_id, settings.context_top_k)
+    hits = retrieve(payload.query, payload.course_id, settings.context_top_k, history=history)
     refused = (not hits) or _best_score(hits) < settings.min_relevance_score
 
     if refused:
@@ -129,7 +129,7 @@ def ask_stream(payload: AskRequest, db: Session = Depends(get_db)) -> StreamingR
     conversation = _get_or_create_conversation(db, payload)
     history = _load_history(db, conversation.id)
 
-    hits = retrieve(payload.query, payload.course_id, settings.context_top_k)
+    hits = retrieve(payload.query, payload.course_id, settings.context_top_k, history=history)
     refused = (not hits) or _best_score(hits) < settings.min_relevance_score
 
     used_hits = [] if refused else hits
