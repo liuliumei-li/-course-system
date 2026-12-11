@@ -1,0 +1,193 @@
+[
+  {
+    "id": 1,
+    "course_id": 1,
+    "question": "什么是软件过程",
+    "answer_pages": [{ "doc": "第2章-软件过程", "page": 3 }],
+    "type": "concept"
+  },
+  {
+    "id": 2,
+    "course_id": 1,
+    "question": "软件过程模型是对什么的抽象描述",
+    "answer_pages": [{ "doc": "第2章-软件过程", "page": 10 }],
+    "type": "concept"
+  },
+  {
+    "id": 3,
+    "course_id": 1,
+    "question": "用户和客户有什么区别",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 13 }],
+    "type": "concept"
+  },
+  {
+    "id": 4,
+    "course_id": 1,
+    "question": "需求工程里说的愿景是什么意思",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 24 }],
+    "type": "concept"
+  },
+  {
+    "id": 5,
+    "course_id": 1,
+    "question": "场景分析中的参与者是指什么",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 34 }],
+    "type": "concept"
+  },
+  {
+    "id": 6,
+    "course_id": 1,
+    "question": "分析类分为哪几种",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 50 }],
+    "type": "concept"
+  },
+  {
+    "id": 7,
+    "course_id": 1,
+    "question": "为什么要对需求做优先级排序",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 29 }],
+    "type": "concept"
+  },
+  {
+    "id": 8,
+    "course_id": 1,
+    "question": "软件需求规格说明书一般至少包括哪些内容",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 55 }],
+    "type": "concept"
+  },
+  {
+    "id": 9,
+    "course_id": 1,
+    "question": "需求追踪里的前向追踪和后向追踪分别追踪什么",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 20 }],
+    "type": "detail"
+  },
+  {
+    "id": 10,
+    "course_id": 1,
+    "question": "需求冲突可以分成哪两类",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 30 }],
+    "type": "detail"
+  },
+  {
+    "id": 11,
+    "course_id": 1,
+    "question": "用例的详细描述通常包含哪几个要素",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 42 }],
+    "type": "detail"
+  },
+  {
+    "id": 12,
+    "course_id": 1,
+    "question": "候选分析类可以从哪几类来源识别出来",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 45 }],
+    "type": "detail"
+  },
+  {
+    "id": 13,
+    "course_id": 1,
+    "question": "用户故事里的 I、N、V 三个字母分别代表什么",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 61 }],
+    "type": "detail"
+  },
+  {
+    "id": 14,
+    "course_id": 1,
+    "question": "瀑布模型的核心思想是什么",
+    "answer_pages": [{ "doc": "第2章-软件过程", "page": 12 }],
+    "type": "detail"
+  },
+  {
+    "id": 15,
+    "course_id": 1,
+    "question": "二十世纪六十年代的软件工艺是用什么方式描述的",
+    "answer_pages": [{ "doc": "第2章-软件过程", "page": 7 }],
+    "type": "detail"
+  },
+  {
+    "id": 16,
+    "course_id": 1,
+    "question": "需求描述不充分会带来什么后果，能举个例子吗",
+    "answer_pages": [{ "doc": "第3章-软件需求", "page": 58 }],
+    "type": "detail"
+  },
+  {
+    "id": 17,
+    "course_id": 1,
+    "question": "需求工程除了需求获取和需求分析，还包括哪些管理工作",
+    "answer_pages": [
+      { "doc": "第3章-软件需求", "page": 19 },
+      { "doc": "第3章-软件需求", "page": 20 }
+    ],
+    "type": "cross"
+  },
+  {
+    "id": 18,
+    "course_id": 1,
+    "question": "需求分析做完要整理成什么文档，这个文档按 IEEE 的建议应该有哪些章节",
+    "answer_pages": [
+      { "doc": "第3章-软件需求", "page": 53 },
+      { "doc": "第3章-软件需求", "page": 54 }
+    ],
+    "type": "cross"
+  },
+  {
+    "id": 19,
+    "course_id": 1,
+    "question": "从一个模糊的愿景到最后具体的需求描述，中间要经过哪些分解",
+    "answer_pages": [
+      { "doc": "第3章-软件需求", "page": 25 },
+      { "doc": "第3章-软件需求", "page": 32 }
+    ],
+    "type": "cross"
+  },
+  {
+    "id": 20,
+    "course_id": 1,
+    "question": "敏捷开发里需求是怎么描述的，它和用例在范围上有什么不一样",
+    "answer_pages": [
+      { "doc": "第3章-软件需求", "page": 63 },
+      { "doc": "第3章-软件需求", "page": 68 }
+    ],
+    "type": "cross"
+  },
+  {
+    "id": 21,
+    "course_id": 1,
+    "question": "需求分析阶段除了场景和用例，还要做哪些建模工作",
+    "answer_pages": [
+      { "doc": "第3章-软件需求", "page": 33 },
+      { "doc": "第3章-软件需求", "page": 44 },
+      { "doc": "第3章-软件需求", "page": 48 }
+    ],
+    "type": "cross"
+  },
+  {
+    "id": 22,
+    "course_id": 1,
+    "question": "这门课的期末考试安排在什么时候",
+    "answer_pages": [],
+    "type": "refuse"
+  },
+  {
+    "id": 23,
+    "course_id": 1,
+    "question": "我们用的这本教材是谁编写的",
+    "answer_pages": [],
+    "type": "refuse"
+  },
+  {
+    "id": 24,
+    "course_id": 1,
+    "question": "怎么用 Python 写一个快速排序",
+    "answer_pages": [],
+    "type": "refuse"
+  },
+  {
+    "id": 25,
+    "course_id": 1,
+    "question": "今天杭州的天气怎么样",
+    "answer_pages": [],
+    "type": "refuse"
+  }
+]
