@@ -16,18 +16,24 @@
 | M1 数据与索引 | ✅ 完成 | PDF 解析（保留页码）、行合并、按页切块、Ollama 向量化、向量入库 |
 | M2 检索 | ✅ 完成 | `/api/search` 返回带出处的片段，支持课程隔离与 `top_k` |
 | M3 问答 | ✅ 完成 | `/api/chat` + `/api/chat/stream`，引用标注、阈值拒答、多轮历史 |
-| M4 前端页面 | 🚧 进行中 | 课程页已完成；文档上传、对话页、历史侧栏待做 |
+| M4 前端页面 | ✅ 完成 | 课程页 / 资料上传页 / 对话页（流式 + 引用）/ 会话历史侧栏 |
 | M5 优化与评测 | ⬜ 待开始 | 混合检索、重排、查询改写、Recall@K |
 | M6 收尾 | ⬜ | README 定稿、演示脚本、答辩材料 |
 
 **功能现状**
 
-- 已经能用：建课程 → 上传 PDF → 自动解析切块向量化 → 按课程检索 → 基于资料问答（带 `[1][2]` 引用、无关问题拒答、流式输出、多轮追问）
-- 还不能用：网页上的文档上传与进度、网页上的对话界面、会话历史列表（这些是 M4 剩余部分）
+一条完整的链路，全部能在浏览器里操作：
+
+1. 课程页 —— 新建 / 查看课程
+2. 资料页 —— 拖拽上传 PDF，实时看索引状态（排队中 → 解析中 → 向量化中 → 已完成）
+3. 对话页 —— 提问后**逐字流式**回答，带 `[1][2]` 引用与出处标签，无关问题拒答，支持多轮追问
+4. 会话侧栏 —— 列出历史会话，点一条翻出完整对话记录
+
+还没做：登录鉴权（目前所有课程对所有人可见）、文档删除、评测集（M5）。
 
 已验证版本（Python 3.14.8 / Node 24.16）：FastAPI 0.166、SQLAlchemy 2.1.10、LangChain 1.5.3、langchain-core 1.9.3、langchain-openai 1.8.8、Vue 3.5、Vite 8.4、Element Plus 2.14。
 
-**实测基线**（70 页课件，16221 字，70 个知识块）
+**实测基线**（两份课件共 113 页，23351 字，112 个知识块）
 
 | 指标 | 数值 |
 |---|---|
@@ -35,6 +41,7 @@
 | 无关问题最高分 | 0.318 → 拒答阈值取 0.40 |
 | 检索延迟 | ~100ms（Ollama 模型已加载） |
 | 流式首字延迟 | 0.7–0.9s（热）；冷启动约 5s，已用 `keep_alive` 缓解 |
+| 索引速度 | 约 0.17 秒/页（43 页耗时 7 秒） |
 
 ---
 
@@ -77,8 +84,18 @@ course_system/
 │     └─ samples/                  # 测试用课件
 ├─ frontend/
 │  ├─ src/
-│  │  ├─ api/                      # client.ts / types.ts / course.ts / system.ts
-│  │  ├─ views/                    # CoursesView.vue / HomeView.vue
+│  │  ├─ api/
+│  │  │  ├─ client.ts              # axios 实例 + 错误拦截
+│  │  │  ├─ types.ts               # 与后端 schema 一一对应的类型
+│  │  │  ├─ course.ts              # 课程与文档列表
+│  │  │  ├─ document.ts            # 上传、查状态
+│  │  │  ├─ chat.ts                # SSE 流式问答（fetch + ReadableStream）
+│  │  │  └─ system.ts              # 健康检查
+│  │  ├─ views/
+│  │  │  ├─ CoursesView.vue        # /courses        课程列表与新建
+│  │  │  ├─ DocumentsView.vue      # /courses/:id    上传 + 索引进度轮询
+│  │  │  ├─ ChatView.vue           # /courses/:id/chat  对话 + 会话侧栏
+│  │  │  └─ HomeView.vue           # /status         环境自检
 │  │  ├─ router/index.ts
 │  │  ├─ App.vue  main.ts  styles/
 │  │  └─ env.d.ts
@@ -133,12 +150,16 @@ npm run dev
 
 > 用 `localhost:5173` 访问；Vite 8 默认只监听 `localhost`（IPv6 `::1`），用 `127.0.0.1:5173` 可能连不上。
 
-### 3. 第一次使用
+### 3. 第一次使用（全部在浏览器里）
 
-1. 课程页新建一门课程（如「软件工程 / SE2026」）
-2. 打开 <http://127.0.0.1:8000/docs> → `POST /api/courses/{course_id}/documents` → Try it out → 选 PDF → Execute
-3. 轮询 `GET /api/documents/{id}`，等 `status` 变成 `indexed`
-4. 调 `POST /api/chat` 提问，或 `python scripts/try_stream.py "你的问题" 1` 看流式输出
+1. **建课程** —— 课程页点「新建课程」，填「软件工程 / SE2026」
+2. **传资料** —— 点该课程的「资料」，把 PDF 拖进虚线框；表格里会显示「排队中 → 解析中 → 向量化中 → 已完成」，全程自动刷新
+3. **提问** —— 点「开始问答」，输入问题；回答逐字出现，下方列出 `[1][2]` 对应的文档与页码
+4. **翻历史** —— 左侧侧栏列出所有会话，点一条即可回看
+
+> 需要调试接口时，`/docs` 仍然可用：<http://127.0.0.1:8000/docs>。离线验证索引链路可以用
+> `python scripts/try_index.py "storage/samples/xxx.pdf"`，流式验证用
+> `python scripts/try_stream.py "你的问题" 1`。
 
 ---
 
@@ -168,6 +189,7 @@ SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）�
 3. **关系库是事实，向量库是缓存**：先写 `chunks` 再写向量，任一步失败都能从 `chunks` 重建向量，不必重新解析 PDF。
 4. **两级质量闸门**：检索分数低于 `MIN_RELEVANCE_SCORE`（0.40）直接拒答，不调模型——省时省钱，更重要的是不给编造的机会。
 5. **同步路由而非 async**：embedding 与 LLM 都是阻塞网络调用，写成 `def` 由 FastAPI 丢进线程池，避免卡住事件循环。
+6. **前端不用 EventSource**：SSE 需要 POST 一个 JSON body，而 `EventSource` 只支持 GET。改为 `fetch` + `ReadableStream` 手工解析 SSE 帧（按 `\n\n` 切帧，`TextDecoder(stream: true)` 处理中文被切断的情况）。
 
 ---
 
@@ -183,6 +205,7 @@ SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）�
    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
    Invoke-RestMethod -Uri ... -Method Post -Body $bytes -ContentType "application/json; charset=utf-8"
    ```
+7. **Git 推送失败先查代理**：`git config --get http.proxy` 如果指向一个没启动的本地端口，会报 `Failed to connect ... via 127.0.0.1`。要么启动代理软件，要么用 `git -c http.proxy= push` 跳过代理直连。
 
 ---
 
