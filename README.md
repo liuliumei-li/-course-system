@@ -4,7 +4,9 @@
 
 **技术栈**：Vue 3 + FastAPI + LangChain + DeepSeek + Ollama Embedding + numpy 向量检索 + SQLite
 
-> 完整设计与实施计划见 [docs/项目路线图.md](docs/项目路线图.md)，M1 的逐步实现见 [docs/M1-数据与索引.md](docs/M1-数据与索引.md)。
+> 完整设计与实施计划见 [docs/项目路线图.md](docs/项目路线图.md)，
+> M1 的逐步实现见 [docs/M1-数据与索引.md](docs/M1-数据与索引.md)，
+> 答辩用的架构图、指标表与预设问答见 [docs/答辩材料.md](docs/答辩材料.md)。
 
 ---
 
@@ -17,8 +19,8 @@
 | M2 检索 | ✅ 完成 | `/api/search` 返回带出处的片段，支持课程隔离与 `top_k` |
 | M3 问答 | ✅ 完成 | `/api/chat` + `/api/chat/stream`，引用标注、阈值拒答、多轮历史 |
 | M4 前端页面 | ✅ 完成 | 课程页 / 资料上传页 / 对话页（流式 + 引用）/ 会话历史侧栏 |
-| M5 优化与评测 | ⬜ 待开始 | 混合检索、重排、查询改写、Recall@K |
-| M6 收尾 | ⬜ | README 定稿、演示脚本、答辩材料 |
+| M5 优化与评测 | ✅ 完成 | 25 题评测集、BM25 混合检索（加权 RRF）、查询改写实验（负结果，已关闭） |
+| M6 收尾 | 🚧 进行中 | README 定稿、演示演练、答辩材料 |
 
 **功能现状**
 
@@ -29,7 +31,7 @@
 3. 对话页 —— 提问后**逐字流式**回答，带 `[1][2]` 引用与出处标签，无关问题拒答，支持多轮追问
 4. 会话侧栏 —— 列出历史会话，点一条翻出完整对话记录
 
-还没做：登录鉴权（目前所有课程对所有人可见）、文档删除、评测集（M5）。
+还没做：登录鉴权（目前所有课程对所有人可见）、文档删除、重排（rerank）。
 
 已验证版本（Python 3.14.8 / Node 24.16）：FastAPI 0.166、SQLAlchemy 2.1.10、LangChain 1.5.3、langchain-core 1.9.3、langchain-openai 1.8.8、Vue 3.5、Vite 8.4、Element Plus 2.14。
 
@@ -39,9 +41,23 @@
 |---|---|
 | 相关问题命中 | top-1 命中正确页，余弦 0.68 |
 | 无关问题最高分 | 0.318 → 拒答阈值取 0.40 |
-| 检索延迟 | ~100ms（Ollama 模型已加载） |
+| 检索延迟 | ~100ms（混合检索，Ollama 模型已加载） |
 | 流式首字延迟 | 0.7–0.9s（热）；冷启动约 5s，已用 `keep_alive` 缓解 |
 | 索引速度 | 约 0.17 秒/页（43 页耗时 7 秒） |
+
+**检索优化演进**（25 题评测集：21 道可答题 + 4 道应拒答题）
+
+| 方案 | Recall@1 | Recall@3 | Recall@5 | MRR | 拒答正确率 | 平均耗时 |
+|---|---|---|---|---|---|---|
+| 纯向量（基线） | 81.0% | 90.5% | 95.2% | 0.859 | 75% | 57ms |
+| + BM25 混合（等权 RRF） | 76.2% | 81.0% | 90.5% | 0.805 | 75% | 75ms |
+| **+ BM25 混合（加权 1:0.1）** | **85.7%** | 90.5% | 95.2% | **0.883** | 75% | 75ms |
+| + 查询改写 | 85.7% | 90.5% | 95.2% | 0.883 | 50% | 971ms |
+
+两点值得说明：
+
+- **等权融合反而更差**（81.0% → 76.2%）：BM25 把"两路都靠前但语义无关"的块顶到第一（拿了两份融合分），挤掉了向量排第一的正确答案；中文课件单页只有两三百字、常用词密度高，BM25 噪声被放大。降到 0.1 后回到 85.7%，该权重由 `scripts/tune_rrf.py` 扫描得到。
+- **Recall@5 始终 95.2%，说明瓶颈在排序不在召回**：只有 1 道题的答案根本没被召回，其余差距都是"答案在前 5 但没排第一"。这解释了为什么加 BM25 能抬高 @1 却抬不动 @5。
 
 ---
 
@@ -69,13 +85,17 @@ course_system/
 │  │     ├─ chunking.py            # 按页切块，绝不跨页
 │  │     ├─ embedding.py           # Ollama 批量编码
 │  │     ├─ vector_store.py        # 向量库封装（upsert / query / delete）
+│  │     ├─ bm25_index.py          # BM25 关键词索引（内存缓存 + 失效接口）
 │  │     ├─ indexing.py            # 索引编排 + 状态机
-│  │     └─ rag/                   # retriever / prompt / chain
+│  │     └─ rag/                   # retriever / prompt / chain / rewriter
+│  ├─ eval/questions.json          # 25 题评测集（含答案页码与题型）
 │  ├─ scripts/                     # 一次性与诊断脚本（不属于产品代码）
 │  │  ├─ check_env.py              # 环境自检：库 / Ollama / DeepSeek
 │  │  ├─ check_db.py               # 表结构、索引、外键是否生效
 │  │  ├─ try_index.py              # 单文档离线索引与检索验证
 │  │  ├─ try_stream.py             # 消费 SSE，打印首字延迟与事件顺序
+│  │  ├─ eval_retrieval.py         # 评测：Recall@K / MRR / 拒答率 / 耗时
+│  │  ├─ tune_rrf.py               # 扫 RRF 的 BM25 权重
 │  │  └─ probe_llm.py / probe_usage.py / probe_lc.py   # 延迟定位用
 │  └─ storage/                     # git 忽略
 │     ├─ course_system.db          # SQLite
@@ -103,6 +123,9 @@ course_system/
 │  ├─ tsconfig.json
 │  └─ package.json
 ├─ docs/
+│  ├─ 项目路线图.md                 # 架构、数据模型、里程碑
+│  ├─ M1-数据与索引.md              # M1 的逐步实现记录
+│  └─ 答辩材料.md                   # 架构图、指标表、预设问答
 └─ README.md
 ```
 
@@ -161,6 +184,23 @@ npm run dev
 > `python scripts/try_index.py "storage/samples/xxx.pdf"`，流式验证用
 > `python scripts/try_stream.py "你的问题" 1`。
 
+### 4. 演示前自检（推荐）
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe scripts\demo_check.py            # 只读检查，7 项
+.\.venv\Scripts\python.exe scripts\demo_check.py --upload   # 额外测上传+索引
+```
+
+7 项分别覆盖健康检查、课程、索引状态、检索、问答、拒答，任何一项 FAIL 都说明现场会翻车。
+
+### 5. 复现评测结果
+
+```powershell
+.\.venv\Scripts\python.exe scripts\eval_retrieval.py 5 vector    # 基线 81.0%
+.\.venv\Scripts\python.exe scripts\eval_retrieval.py 5 hybrid    # 当前 85.7%
+```
+
 ---
 
 ## 接口一览
@@ -190,6 +230,7 @@ SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）�
 4. **两级质量闸门**：检索分数低于 `MIN_RELEVANCE_SCORE`（0.40）直接拒答，不调模型——省时省钱，更重要的是不给编造的机会。
 5. **同步路由而非 async**：embedding 与 LLM 都是阻塞网络调用，写成 `def` 由 FastAPI 丢进线程池，避免卡住事件循环。
 6. **前端不用 EventSource**：SSE 需要 POST 一个 JSON body，而 `EventSource` 只支持 GET。改为 `fetch` + `ReadableStream` 手工解析 SSE 帧（按 `\n\n` 切帧，`TextDecoder(stream: true)` 处理中文被切断的情况）。
+7. **混合检索用 RRF 而不是分数相加**：余弦是 0–1、BM25 能到 30+，直接相加等于让 BM25 独裁。RRF 只看名次，天然免疫尺度差异；两路权重可配（实测 1:0.1 最优）。
 
 ---
 
@@ -206,6 +247,27 @@ SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）�
    Invoke-RestMethod -Uri ... -Method Post -Body $bytes -ContentType "application/json; charset=utf-8"
    ```
 7. **Git 推送失败先查代理**：`git config --get http.proxy` 如果指向一个没启动的本地端口，会报 `Failed to connect ... via 127.0.0.1`。要么启动代理软件，要么用 `git -c http.proxy= push` 跳过代理直连。
+
+---
+
+## 尝试与取舍
+
+### 查询改写：一个被数据否定的方案
+
+我们尝试在检索前用 LLM 把问题改写成课件措辞（query rewriting），并进一步试验了 HyDE（先生成假设性答案，再用答案去检索）。
+
+结果：Recall@1 保持 85.7% 不变，**拒答正确率从 75% 降到 50%，平均检索耗时从 75ms 增至 971ms**。
+
+原因有二：
+
+1. **无课程上下文的"盲改写"只能做同义词替换**，无法生成课件里的具体术语。实测四个样本中三个原样返回，等于没改。
+2. **改写会把无关问题向课程领域拉近**，抬高其检索分数（「这门课的期末考试安排在什么时候」的最高相似度从 0.352 升到 0.400，越过 0.40 的拒答阈值），从而破坏拒答机制。
+
+典型失败案例：「候选分析类可以从哪几类来源识别」——HyDE 把**"分析类"误读为"分析"**，生成了"需求文档、竞品分析、缺陷报告"这类答案，而课件里指的是 UML 的分析类（实体类/边界类/控制类）。该问题本质是**术语歧义**，需引入课程术语表才能解决，非检索层可解。
+
+因此系统默认关闭改写（`QUERY_REWRITE=false`），保留代码与开关以便后续结合术语表复验。
+
+**结论：并非每个环节都值得加 LLM。** 检索链路上每多一次模型调用，都必须用评测集证明其收益大于延迟与副作用。
 
 ---
 

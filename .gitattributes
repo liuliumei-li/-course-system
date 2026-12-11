@@ -1,0 +1,20 @@
+# 统一换行符：仓库内存 LF，检出时按各平台默认处理
+* text=auto eol=lf
+
+# 二进制文件不做换行转换，也不参与 diff
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.db   binary
+*.npz  binary
+*.zip  binary
+*.docx binary
+*.pptx binary
+*.xlsx binary
+
+# 依赖锁定文件在 diff 里不显示，避免淹没真实改动
+package-lock.json linguist-generated=true -diff
+requirements.lock.txt linguist-generated=true -diff

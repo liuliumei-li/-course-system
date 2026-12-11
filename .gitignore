@@ -35,3 +35,7 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# 运行时生成的缓存
+*.cache
+jieba.cache
