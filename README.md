@@ -109,13 +109,13 @@ course_system/
 │  │  │  ├─ types.ts               # 与后端 schema 一一对应的类型
 │  │  │  ├─ course.ts              # 课程与文档列表
 │  │  │  ├─ document.ts            # 上传、查状态
-│  │  │  ├─ chat.ts                # SSE 流式问答（fetch + ReadableStream）
-│  │  │  └─ system.ts              # 健康检查
+│  │  │  └─ chat.ts                # SSE 流式问答（fetch + ReadableStream）
+│  │  ├─ composables/theme.ts      # 暗色模式切换（localStorage + prefers-color-scheme）
+│  │  ├─ styles/tokens.css         # 设计令牌：颜色/间距/圆角/阴影/动效
 │  │  ├─ views/
-│  │  │  ├─ CoursesView.vue        # /courses        课程列表与新建
-│  │  │  ├─ DocumentsView.vue      # /courses/:id    上传 + 索引进度轮询
-│  │  │  ├─ ChatView.vue           # /courses/:id/chat  对话 + 会话侧栏
-│  │  │  └─ HomeView.vue           # /status         环境自检
+│  │  │  ├─ CoursesView.vue        # /courses           课程列表与新建
+│  │  │  ├─ DocumentsView.vue      # /courses/:id       上传 + 索引进度轮询
+│  │  │  └─ ChatView.vue           # /courses/:id/chat  三栏对话（历史 / 对话流 / 引用）
 │  │  ├─ router/index.ts
 │  │  ├─ App.vue  main.ts  styles/
 │  │  └─ env.d.ts

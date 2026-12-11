@@ -29,12 +29,9 @@ const router = createRouter({
       name: 'chat',
       component: () => import('@/views/ChatView.vue'),
     },
-    {
-      // M0 的环境自检页，排查"后端连不上"时有用
-      path: '/status',
-      name: 'status',
-      component: () => import('@/views/HomeView.vue'),
-    },
+
+    // 兜底：访问不存在的路径回到课程页，而不是白屏
+    { path: '/:pathMatch(.*)*', redirect: '/courses' },
   ],
 })
 

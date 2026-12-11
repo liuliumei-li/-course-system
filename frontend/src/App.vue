@@ -27,9 +27,6 @@ const route = useRoute()
         >
           课程
         </router-link>
-        <router-link to="/status" class="nav-link" :class="{ active: route.path === '/status' }">
-          环境状态
-        </router-link>
       </nav>
 
       <button class="theme-btn" :title="isDark ? '切换到浅色' : '切换到深色'" @click="toggleTheme">
