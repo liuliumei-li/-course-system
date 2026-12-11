@@ -138,6 +138,8 @@ onMounted(load)
 .page {
   max-width: 1100px;
   margin: 0 auto;
+  /* 布局外壳去掉了 padding（聊天页要贴边），普通页面在这里补回来 */
+  padding: 24px;
 }
 
 .toolbar {

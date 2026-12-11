@@ -1,6 +1,14 @@
 :root {
   color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  /* 中文正文行高给足，屏幕上更透气 */
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 * {
@@ -9,6 +17,42 @@
 
 body {
   margin: 0;
-  background: #f5f7fa;
-  color: #303133;
+  background: var(--app-bg);
+  color: var(--app-text);
+  transition: background-color var(--app-dur) var(--app-ease);
+}
+
+/* 暗色下 Element Plus 的输入框、抽屉要跟我们的表面色一致，否则会有色差 */
+html.dark {
+  --el-bg-color: var(--app-surface);
+  --el-bg-color-overlay: var(--app-surface);
+  --el-fill-color-blank: var(--app-surface);
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-border);
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-text-2);
+}
+
+/* 细一点的滚动条，避免默认那种又宽又黑的条 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--app-border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--app-border-strong);
+  border-radius: var(--app-r-full);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--app-text-3);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
 }

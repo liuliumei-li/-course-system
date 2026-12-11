@@ -104,6 +104,10 @@ const nextSteps = [
   display: flex;
   flex-direction: column;
   gap: 16px;
+  /* 布局外壳去掉了 padding，这里补回来 */
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 24px;
 }
 
 .card-header {

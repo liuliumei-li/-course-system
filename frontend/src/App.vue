@@ -1,35 +1,47 @@
 <script setup lang="ts">
 /**
  * 应用外壳：顶栏 + 路由出口。
- * 刻意保持"薄"——不放业务状态，只放导航。
- * 业务状态归各页面自己管；将来要跨页共享（比如"当前选中的课程"）再上 Pinia。
+ * 保持"薄"——只放导航和主题开关，业务状态归各页面。
  */
 import { useRoute } from 'vue-router'
 
-// route.path 用于菜单高亮。写死 "/courses" 的话，刷新后高亮会错位
+import { isDark, toggleTheme } from '@/composables/theme'
+
 const route = useRoute()
 </script>
 
 <template>
   <div class="app">
     <header class="app-header">
-      <span class="brand">课程学习 · 智能问答与知识检索</span>
+      <div class="brand">
+        <!-- 一个小小的标识块，比纯文字更像产品 -->
+        <span class="logo">课</span>
+        <span class="brand-text">课程学习 · 智能问答</span>
+      </div>
 
-      <!--
-        router 属性：el-menu 的 index 直接当路由路径用，点击即跳转，不用写 @select
-        :default-active 绑定当前路径，保证刷新/前进后退时高亮跟着变
-        :ellipsis="false"：禁用"更多"折叠，只有两项没必要折
-      -->
-      <el-menu
-        mode="horizontal"
-        :default-active="route.path"
-        router
-        :ellipsis="false"
-        class="nav"
-      >
-        <el-menu-item index="/courses">课程</el-menu-item>
-        <el-menu-item index="/status">环境状态</el-menu-item>
-      </el-menu>
+      <nav class="nav">
+        <router-link
+          to="/courses"
+          class="nav-link"
+          :class="{ active: route.path.startsWith('/courses') }"
+        >
+          课程
+        </router-link>
+        <router-link to="/status" class="nav-link" :class="{ active: route.path === '/status' }">
+          环境状态
+        </router-link>
+      </nav>
+
+      <button class="theme-btn" :title="isDark ? '切换到浅色' : '切换到深色'" @click="toggleTheme">
+        <!-- 太阳 / 月亮，用内联 SVG 免得再引图标库 -->
+        <svg v-if="isDark" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        </svg>
+        <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+        </svg>
+      </button>
     </header>
 
     <main class="app-main">
@@ -39,38 +51,107 @@ const route = useRoute()
 </template>
 
 <style scoped>
-/* flex 列 + min-height：内容不满屏时布局也不塌（M4-4 加页脚会用到） */
 .app {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  background: var(--app-bg);
 }
 
 .app-header {
-  height: 60px;
-  padding: 0 24px;
+  height: var(--app-header-h);
+  flex-shrink: 0;
+  padding: 0 20px;
   display: flex;
   align-items: center;
-  gap: 32px;
-  border-bottom: 1px solid var(--el-border-color-light);
-  background: #fff;
+  gap: 24px;
+  background: var(--app-surface);
+  border-bottom: 1px solid var(--app-border);
+  /* 轻微投影，让顶栏和内容有层次，但不要重 */
+  box-shadow: var(--app-shadow-sm);
+  position: relative;
+  z-index: 10;
+  transition:
+    background-color var(--app-dur) var(--app-ease),
+    border-color var(--app-dur) var(--app-ease);
 }
 
-/* nowrap：窗口变窄时标题不折行、不撑高顶栏 */
 .brand {
-  font-size: 16px;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   white-space: nowrap;
 }
 
-/* el-menu 自带下边框，会和 header 边框叠成两条线，这里去掉 */
+.logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--app-primary);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 8px rgba(51, 112, 255, 0.35);
+}
+
+.brand-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
 .nav {
-  border-bottom: none;
+  display: flex;
+  gap: 4px;
   flex: 1;
+}
+
+.nav-link {
+  padding: 6px 12px;
+  border-radius: var(--app-r-sm);
+  font-size: 14px;
+  color: var(--app-text-2);
+  text-decoration: none;
+  transition:
+    background-color var(--app-dur) var(--app-ease),
+    color var(--app-dur) var(--app-ease);
+}
+
+.nav-link:hover {
+  background: var(--app-surface-2);
+  color: var(--app-text);
+}
+
+/* 当前页：浅主色底 + 主色字，不用下划线，更干净 */
+.nav-link.active {
+  background: var(--app-primary-weak);
+  color: var(--app-primary);
+  font-weight: 500;
+}
+
+.theme-btn {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-r-sm);
+  background: transparent;
+  color: var(--app-text-2);
+  cursor: pointer;
+  transition: all var(--app-dur) var(--app-ease);
+}
+
+.theme-btn:hover {
+  background: var(--app-surface-2);
+  color: var(--app-text);
+  border-color: var(--app-border-strong);
 }
 
 .app-main {
   flex: 1;
-  padding: 24px;
+  min-height: 0; /* 让子元素的 100% 高度生效，聊天页要用 */
 }
 </style>

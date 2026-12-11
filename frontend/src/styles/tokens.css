@@ -1,0 +1,70 @@
+/**
+ * 设计令牌：颜色、间距、圆角、阴影、动效。
+ *
+ * 原则：组件样式里不写死色值，一律引用这里的变量。
+ * 这样换主题（暗色）只需要覆盖变量，不用改任何组件。
+ */
+
+:root {
+  /* ---- 中性色 ---- */
+  --app-bg: #f7f8fa;          /* 页面底色 */
+  --app-surface: #ffffff;     /* 卡片/气泡 */
+  --app-surface-2: #f2f3f5;   /* 次级背景、hover */
+  --app-surface-3: #e9ebef;   /* 再深一层，用于选中态 */
+  --app-border: #eceef1;
+  --app-border-strong: #dfe2e7;
+
+  /* ---- 文本 ---- */
+  --app-text: #1f2329;
+  --app-text-2: #5c6470;
+  --app-text-3: #8f959e;
+
+  /* ---- 主色 ---- */
+  --app-primary: #3370ff;
+  --app-primary-hover: #2b62e0;
+  --app-primary-weak: #eaf1ff;   /* 主色的浅底，用于用户气泡、选中项 */
+
+  /* ---- 圆角 ---- */
+  --app-r-sm: 8px;
+  --app-r: 12px;
+  --app-r-lg: 16px;
+  --app-r-full: 999px;
+
+  /* ---- 阴影：克制，两档够用 ---- */
+  --app-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --app-shadow: 0 4px 16px rgba(15, 23, 42, 0.07);
+  --app-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.12);
+
+  /* ---- 动效：统一时长与曲线，避免每个组件各写一套 ---- */
+  --app-dur: 0.18s;
+  --app-dur-slow: 0.28s;
+  --app-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+
+  /* ---- 布局尺寸 ---- */
+  --app-header-h: 60px;
+  --app-sidebar-w: 264px;
+  --app-citation-w: 320px;
+  --app-content-max: 760px; /* 对话流最大宽度，太宽会难读 */
+}
+
+/* 暗色：只覆盖变量，组件无需感知 */
+html.dark {
+  --app-bg: #0f1115;
+  --app-surface: #17191e;
+  --app-surface-2: #1f2229;
+  --app-surface-3: #272b34;
+  --app-border: #262a32;
+  --app-border-strong: #333844;
+
+  --app-text: #e7e9ec;
+  --app-text-2: #a8b0bb;
+  --app-text-3: #6e7783;
+
+  --app-primary: #4c8dff;
+  --app-primary-hover: #6aa1ff;
+  --app-primary-weak: #18233a;
+
+  --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --app-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --app-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+}

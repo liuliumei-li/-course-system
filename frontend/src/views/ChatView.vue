@@ -1,12 +1,17 @@
 <script setup lang="ts">
 /**
- * 对话页：左侧会话历史 + 右侧对话区。
+ * 对话页：三栏布局。
  *
- * 状态线：
- *   messages        当前对话内容
- *   conversations   左侧列表
- *   conversationId  当前选中的会话；null 表示"新对话"还没发过消息
- *   streaming       是否正在接收
+ *   左：会话历史        （浅色侧栏，随时切回旧对话）
+ *   中：对话流          （限宽居中，阅读舒适）
+ *   右：引用面板        （当前回答用到的资料页，点击打开原文）
+ *
+ * 状态约定：
+ *   messages          对话内容
+ *   conversations     左侧列表
+ *   conversationId    当前会话；null 表示"新对话"
+ *   activeIndex       右侧面板展示哪条消息的引用（默认最后一条）
+ *   streaming         是否正在接收，控制光标、按钮、停止
  */
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -33,23 +38,84 @@ const input = ref('')
 const streaming = ref(false)
 const conversationId = ref<number | null>(null)
 const listRef = ref<HTMLDivElement | null>(null)
+const inputRef = ref<HTMLTextAreaElement | null>(null)
+const activeIndex = ref<number | null>(null)
 
 // ---- 原文预览抽屉 ----
 const previewVisible = ref(false)
-/** 当前预览的文档 id 与页码，用来拼 iframe 地址 */
 const previewDocId = ref<number | null>(null)
 const previewPage = ref(1)
 const previewTitle = ref('')
 
-/**
- * 点击出处：打开原文并跳到对应页。
- *
- * 用浏览器的内置 PDF 查看器（iframe + #page=N），不引 pdf.js：
- * 省掉一个依赖和 worker 配置，而 Chromium 内核本身就支持 #page 锚点。
- * 代价是不能自定义高亮，但对"看原文"这个需求已经够用。
- */
+let controller: AbortController | null = null
+
+/** 当前应该展示在右栏的消息：优先用户点选的那条，否则最后一条有出处的助手消息 */
+const activeSources = computed<SourceRef[]>(() => {
+  if (activeIndex.value !== null) {
+    return messages.value[activeIndex.value]?.sources ?? []
+  }
+  for (let i = messages.value.length - 1; i >= 0; i -= 1) {
+    const item = messages.value[i]
+    if (item.role === 'assistant' && item.sources.length) return item.sources
+  }
+  return []
+})
+
+async function scrollToBottom(smooth = false) {
+  await nextTick()
+  const el = listRef.value
+  if (!el) return
+  el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+}
+
+/** "12-11 17:05" 这样的短时间 */
+function shortTime(iso: string): string {
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+async function loadConversations() {
+  try {
+    conversations.value = await listConversations(courseId.value)
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  }
+}
+
+async function openConversation(id: number) {
+  if (streaming.value) return
+  try {
+    const history = await listMessages(id)
+    messages.value = history.map((m) => ({
+      role: m.role,
+      content: m.content,
+      sources: m.sources ?? [],
+      latency: m.latency_ms ?? undefined,
+    }))
+    conversationId.value = id
+    activeIndex.value = null
+    scrollToBottom()
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  }
+}
+
+function startNew() {
+  if (streaming.value) return
+  messages.value = []
+  conversationId.value = null
+  activeIndex.value = null
+  input.value = ''
+  nextTick(() => inputRef.value?.focus())
+}
+
+/** 点击气泡：右栏切到这条消息的引用 */
+function selectMessage(index: number) {
+  activeIndex.value = index
+}
+
 function openSource(source: SourceRef) {
-  // 老消息的 sources 里可能没有 document_id，从 chunk_id（"docId:index"）里兜底解析
   const docId = source.document_id ?? Number(String(source.chunk_id).split(':', 1)[0])
   if (!docId || Number.isNaN(docId)) {
     ElMessage.warning('这条引用缺少文档信息，无法打开原文')
@@ -61,62 +127,17 @@ function openSource(source: SourceRef) {
   previewVisible.value = true
 }
 
-/** iframe 地址：加 #page 和 zoom 参数，浏览器会自动定位并适配宽度 */
 const previewUrl = computed(() => {
   if (previewDocId.value === null) return ''
   return `/api/documents/${previewDocId.value}/file#page=${previewPage.value}&zoom=page-width`
 })
 
-let controller: AbortController | null = null
-
-async function scrollToBottom() {
-  await nextTick()
-  const el = listRef.value
-  if (el) el.scrollTop = el.scrollHeight
-}
-
-/** 会话列表里的时间显示成 "12-11 17:05" 这种短格式 */
-function shortTime(iso: string): string {
-  const d = new Date(iso)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
-async function loadConversations() {
-  try {
-    conversations.value = await listConversations(courseId.value)
-  } catch (e) {
-    // 列表加载失败不打断对话，只提示
-    ElMessage.error((e as Error).message)
-  }
-}
-
-/** 点左侧某条会话：把它的历史消息读出来填进右侧 */
-async function openConversation(id: number) {
-  if (streaming.value) return // 正在回答时不允许切换，避免状态错乱
-  try {
-    const history = await listMessages(id)
-    // Message -> ChatMessage：sources 可能为 null，统一成空数组
-    messages.value = history.map((m) => ({
-      role: m.role,
-      content: m.content,
-      sources: m.sources ?? [],
-      latency: m.latency_ms ?? undefined,
-    }))
-    conversationId.value = id
-    // 历史里 assistant 的 refused 没存，靠文案判断，这里不还原标记
-    scrollToBottom()
-  } catch (e) {
-    ElMessage.error((e as Error).message)
-  }
-}
-
-/** 新对话：清空右侧，conversationId 置空，下次提问会新建会话 */
-function startNew() {
-  if (streaming.value) return
-  messages.value = []
-  conversationId.value = null
-  input.value = ''
+/** textarea 随内容长高，最多 160px，超出滚动 */
+function autoGrow() {
+  const el = inputRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 160)}px`
 }
 
 async function send() {
@@ -124,23 +145,22 @@ async function send() {
   if (!text || streaming.value) return
 
   messages.value.push({ role: 'user', content: text, sources: [] })
-  input.value = ''
-
-  // push 后从数组取引用，拿到响应式代理对象
   messages.value.push({ role: 'assistant', content: '', sources: [] })
   const assistant = messages.value[messages.value.length - 1]
+  activeIndex.value = null
+
+  input.value = ''
+  await nextTick()
+  autoGrow()
 
   streaming.value = true
   scrollToBottom()
+
   controller = new AbortController()
 
   try {
     await askStream(
-      {
-        query: text,
-        course_id: courseId.value,
-        conversation_id: conversationId.value,
-      },
+      { query: text, course_id: courseId.value, conversation_id: conversationId.value },
       {
         onSources: (sources) => {
           assistant.sources = sources
@@ -166,9 +186,13 @@ async function send() {
     streaming.value = false
     controller = null
     scrollToBottom()
-    // 回答结束后刷新列表：新会话要出现，标题也可能刚生成
     loadConversations()
   }
+}
+
+/** 停止生成：断开 SSE，已收到的内容保留 */
+function stop() {
+  controller?.abort()
 }
 
 function onEnter() {
@@ -177,110 +201,184 @@ function onEnter() {
 
 onMounted(() => {
   loadConversations()
+  nextTick(() => inputRef.value?.focus())
 })
 
-onUnmounted(() => {
-  controller?.abort()
-})
+onUnmounted(() => controller?.abort())
 </script>
 
 <template>
-  <div class="page">
-    <!-- 左侧：会话历史 -->
+  <div class="chat-layout">
+    <!-- ========== 左栏：会话历史 ========== -->
     <aside class="sidebar">
-      <el-button class="new-btn" type="primary" plain @click="startNew">＋ 新对话</el-button>
+      <button class="new-chat" @click="startNew">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        新对话
+      </button>
 
       <div class="conv-list">
-        <div
+        <button
           v-for="c in conversations"
           :key="c.id"
-          :class="['conv-item', { active: c.id === conversationId }]"
+          type="button"
+          class="conv-item"
+          :class="{ active: c.id === conversationId }"
           @click="openConversation(c.id)"
         >
-          <div class="conv-title">{{ c.title }}</div>
-          <div class="conv-time">{{ shortTime(c.created_at) }}</div>
-        </div>
+          <span class="conv-title">{{ c.title }}</span>
+          <span class="conv-time">{{ shortTime(c.created_at) }}</span>
+        </button>
 
-        <el-empty
-          v-if="conversations.length === 0"
-          :image-size="50"
-          description="还没有对话"
-        />
+        <p v-if="conversations.length === 0" class="sidebar-empty">还没有对话记录</p>
+      </div>
+
+      <div class="sidebar-foot">
+        <el-tooltip content="返回课程资料页" placement="top">
+          <button class="ghost-btn" @click="router.push(`/courses/${courseId}`)">← 资料页</button>
+        </el-tooltip>
       </div>
     </aside>
 
-    <!-- 右侧：对话区 -->
-    <section class="main">
-      <div class="toolbar">
-        <el-button text @click="router.push(`/courses/${courseId}`)">← 返回资料</el-button>
-        <span class="title">课程问答</span>
-      </div>
+    <!-- ========== 中栏：对话流 ========== -->
+    <main class="conversation">
+      <header class="conv-header">
+        <div class="conv-title-wrap">
+          <h1>课程问答</h1>
+          <span class="conv-sub">基于本课程资料作答，回答均标注出处</span>
+        </div>
+      </header>
 
       <div ref="listRef" class="messages">
-        <el-empty
-          v-if="messages.length === 0"
-          description="就这门课的资料提个问题，例如：软件需求分析要做什么？"
-        />
+        <!-- 空态：不要用 el-empty，那个插画太"组件库味"，自己画一个轻的 -->
+        <div v-if="messages.length === 0" class="empty">
+          <div class="empty-orb">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+          </div>
+          <h2>就这门课的资料提个问题</h2>
+          <p>例如：软件需求分析要做什么？ / 瀑布模型和敏捷的区别？</p>
 
-        <div v-for="(m, i) in messages" :key="i" :class="['bubble-row', m.role]">
-          <div class="bubble">
-            <div class="content">
-              {{ m.content
-              }}<span
-                v-if="m.role === 'assistant' && streaming && i === messages.length - 1"
-                class="caret"
-                >▍</span
-              >
-            </div>
-
-            <div v-if="m.sources.length" class="sources">
-              <span class="sources-title">出处</span>
-              <!-- 点击打开原文：按钮化处理，键盘也能聚焦 -->
-              <button
-                v-for="(s, idx) in m.sources"
-                :key="s.chunk_id"
-                type="button"
-                class="source-chip"
-                :title="`打开《${s.doc_name}》第 ${s.page_no} 页`"
-                @click="openSource(s)"
-              >
-                [{{ idx + 1 }}] {{ s.doc_name }} · 第{{ s.page_no }}页
-              </button>
-            </div>
-
-            <div v-if="m.refused" class="refused">未在资料中找到依据，未作回答</div>
-            <div v-if="m.latency" class="meta">{{ (m.latency / 1000).toFixed(1) }}s</div>
+          <div class="examples">
+            <button class="example" @click="input = '什么是软件过程'; send()">什么是软件过程</button>
+            <button class="example" @click="input = '需求工程包括哪些活动'; send()">
+              需求工程包括哪些活动
+            </button>
+            <button class="example" @click="input = '瀑布模型的核心思想'; send()">
+              瀑布模型的核心思想
+            </button>
           </div>
         </div>
+
+        <TransitionGroup v-else name="msg" tag="div" class="msg-group">
+          <div
+            v-for="(m, i) in messages"
+            :key="i"
+            class="msg-row"
+            :class="[m.role, { selected: activeIndex === i && m.sources.length }]"
+            @click="m.sources.length && selectMessage(i)"
+          >
+            <div class="bubble">
+              <div class="content">
+                {{ m.content
+                }}<span
+                  v-if="m.role === 'assistant' && streaming && i === messages.length - 1"
+                  class="caret"
+                />
+              </div>
+
+              <!-- 出处只放小标签，详细列表在右栏 -->
+              <div v-if="m.sources.length" class="source-row">
+                <span class="source-label">出处</span>
+                <button
+                  v-for="(s, idx) in m.sources"
+                  :key="s.chunk_id"
+                  type="button"
+                  class="source-chip"
+                  @click.stop="openSource(s)"
+                >
+                  [{{ idx + 1 }}] {{ s.page_no }} 页
+                </button>
+              </div>
+
+              <div v-if="m.refused" class="refused">未在资料中找到依据，未作回答</div>
+              <div v-if="m.latency" class="meta">{{ (m.latency / 1000).toFixed(1) }}s</div>
+            </div>
+          </div>
+        </TransitionGroup>
       </div>
 
+      <!-- 输入区 -->
       <div class="composer">
-        <el-input
-          v-model="input"
-          type="textarea"
-          :rows="3"
-          resize="none"
-          placeholder="输入问题，回车发送，Shift+回车换行"
-          :disabled="streaming"
-          @keydown.enter.exact.prevent="onEnter"
-        />
-        <el-button type="primary" :loading="streaming" :disabled="!input.trim()" @click="send">
-          {{ streaming ? '回答中…' : '发送' }}
-        </el-button>
+        <div class="composer-box" :class="{ busy: streaming }">
+          <textarea
+            ref="inputRef"
+            v-model="input"
+            rows="1"
+            placeholder="输入问题，回车发送"
+            :disabled="streaming"
+            @input="autoGrow"
+            @keydown.enter.exact.prevent="onEnter"
+          />
+          <button v-if="streaming" class="icon-btn stop" title="停止生成" @click="stop">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
+          </button>
+          <button
+            v-else
+            class="icon-btn send"
+            title="发送"
+            :disabled="!input.trim()"
+            @click="send"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          </button>
+        </div>
+        <p class="composer-hint">回车发送 · Shift + 回车换行 · 回答基于课程资料并标注页码</p>
       </div>
-    </section>
+    </main>
 
-    <!-- 原文预览：右侧抽屉，宽度够大才看得清 PDF -->
-    <el-drawer
-      v-model="previewVisible"
-      direction="rtl"
-      size="55%"
-      destroy-on-close
-    >
+    <!-- ========== 右栏：引用面板 ========== -->
+    <aside class="citations">
+      <div class="panel-head">
+        <span>引用来源</span>
+        <span class="panel-count">{{ activeSources.length }}</span>
+      </div>
+
+      <div class="panel-body">
+        <template v-if="activeSources.length">
+          <button
+            v-for="(s, idx) in activeSources"
+            :key="s.chunk_id"
+            type="button"
+            class="citation-card"
+            @click="openSource(s)"
+          >
+            <div class="citation-top">
+              <span class="citation-idx">{{ idx + 1 }}</span>
+              <span class="citation-doc">{{ s.doc_name }}</span>
+            </div>
+            <div class="citation-meta">
+              <span>第 {{ s.page_no }} 页</span>
+              <span class="score">{{ (s.score * 100).toFixed(0) }}%</span>
+            </div>
+            <!-- 相关度条：让"为什么引用这一页"变得可见 -->
+            <div class="score-bar"><i :style="{ width: `${Math.min(s.score, 1) * 100}%` }" /></div>
+          </button>
+        </template>
+
+        <p v-else class="panel-empty">提问后，回答引用的资料页会显示在这里，点击可直接打开原文。</p>
+      </div>
+    </aside>
+
+    <!-- 原文预览 -->
+    <el-drawer v-model="previewVisible" direction="rtl" size="55%" destroy-on-close>
       <template #header>
         <div class="drawer-header">
           <span>{{ previewTitle }}</span>
-          <!-- 兜底：个别浏览器在 iframe 里不认 #page 锚点，让它新开标签页 -->
           <a v-if="previewUrl" :href="previewUrl" target="_blank" rel="noopener" class="drawer-link">
             在新标签页打开
           </a>
@@ -292,115 +390,214 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 左右分栏：侧栏固定宽度，主区自适应 */
-.page {
-  max-width: 1200px;
-  margin: 0 auto;
-  display: flex;
-  gap: 16px;
-  height: calc(100vh - 112px);
+/* ========== 三栏骨架 ========== */
+.chat-layout {
+  display: grid;
+  grid-template-columns: var(--app-sidebar-w) minmax(0, 1fr) var(--app-citation-w);
+  height: calc(100vh - var(--app-header-h));
+  background: var(--app-bg);
 }
 
+/* ========== 左栏 ========== */
 .sidebar {
-  width: 220px;
-  flex-shrink: 0; /* 防止被主区挤扁 */
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 16px 12px;
+  background: var(--app-surface);
+  border-right: 1px solid var(--app-border);
+  min-height: 0;
 }
 
-.new-btn {
-  width: 100%;
+.new-chat {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  border: 1px dashed var(--app-border-strong);
+  border-radius: var(--app-r);
+  background: transparent;
+  color: var(--app-text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all var(--app-dur) var(--app-ease);
+}
+
+.new-chat:hover {
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+  background: var(--app-primary-weak);
 }
 
 .conv-list {
   flex: 1;
   overflow-y: auto;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: #fff;
-  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
 }
 
 .conv-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border: none;
+  border-radius: var(--app-r-sm);
+  background: transparent;
+  text-align: left;
   cursor: pointer;
-  margin-bottom: 2px;
+  transition: background-color var(--app-dur) var(--app-ease);
 }
 
 .conv-item:hover {
-  background: var(--el-fill-color-light);
+  background: var(--app-surface-2);
 }
 
-/* 当前选中的会话高亮，否则用户不知道自己在看哪个 */
 .conv-item.active {
-  background: var(--el-color-primary-light-9);
+  background: var(--app-primary-weak);
 }
 
 .conv-title {
   font-size: 13px;
-  color: #303133;
-  /* 标题可能很长，单行省略 */
+  color: var(--app-text);
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.conv-item.active .conv-title {
+  color: var(--app-primary);
+  font-weight: 500;
+}
+
 .conv-time {
   font-size: 11px;
-  color: #c0c4cc;
-  margin-top: 2px;
+  color: var(--app-text-3);
 }
 
-.main {
-  flex: 1;
-  min-width: 0; /* flex 子项默认 min-width:auto，会让长内容撑破布局 */
+.sidebar-empty {
+  margin: 24px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--app-text-3);
+}
+
+.sidebar-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--app-border);
+}
+
+.ghost-btn {
+  width: 100%;
+  padding: 8px;
+  border: none;
+  border-radius: var(--app-r-sm);
+  background: transparent;
+  color: var(--app-text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color var(--app-dur) var(--app-ease);
+}
+
+.ghost-btn:hover {
+  background: var(--app-surface-2);
+}
+
+/* ========== 中栏 ========== */
+.conversation {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
-.toolbar {
+.conv-header {
+  padding: 18px 32px 10px;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  justify-content: center;
 }
 
-.title {
-  font-size: 16px;
+.conv-title-wrap {
+  width: 100%;
+  max-width: var(--app-content-max);
+}
+
+.conv-title-wrap h1 {
+  margin: 0;
+  font-size: 18px;
   font-weight: 600;
+  color: var(--app-text);
+}
+
+.conv-sub {
+  font-size: 12px;
+  color: var(--app-text-3);
 }
 
 .messages {
   flex: 1;
   overflow-y: auto;
-  padding: 8px 4px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: #fff;
+  padding: 12px 32px 8px;
+  scroll-behavior: smooth;
 }
 
-.bubble-row {
+.msg-group {
+  max-width: var(--app-content-max);
+  margin: 0 auto;
   display: flex;
-  margin-bottom: 14px;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 8px;
 }
 
-.bubble-row.user {
+.msg-row {
+  display: flex;
+  transition: opacity var(--app-dur) var(--app-ease);
+}
+
+.msg-row.user {
   justify-content: flex-end;
 }
 
-.bubble {
-  max-width: 78%;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: #f4f5f7;
-  font-size: 14px;
-  line-height: 1.7;
+.msg-row.assistant {
+  justify-content: flex-start;
 }
 
-.bubble-row.user .bubble {
-  background: var(--el-color-primary-light-9);
+.bubble {
+  max-width: 84%;
+  padding: 12px 16px;
+  font-size: 14.5px;
+  line-height: 1.75;
+  border-radius: var(--app-r-lg);
+  transition:
+    background-color var(--app-dur) var(--app-ease),
+    box-shadow var(--app-dur) var(--app-ease);
+}
+
+/* 用户：主色实底，白字，右下角收角 */
+.msg-row.user .bubble {
+  background: var(--app-primary);
+  color: #fff;
+  border-bottom-right-radius: 6px;
+  box-shadow: 0 2px 10px rgba(51, 112, 255, 0.25);
+}
+
+/* 助手：纯表面色，无边框，仅靠极轻的投影区分层级 */
+.msg-row.assistant .bubble {
+  background: var(--app-surface);
+  color: var(--app-text);
+  border-bottom-left-radius: 6px;
+  box-shadow: var(--app-shadow-sm);
+}
+
+/* 选中某条消息时，给个非常轻的主色描边，提示"右栏在看这条" */
+.msg-row.selected .bubble {
+  box-shadow: 0 0 0 1px var(--app-primary), var(--app-shadow-sm);
 }
 
 .content {
@@ -408,64 +605,346 @@ onUnmounted(() => {
   word-break: break-word;
 }
 
+/* 流式光标：细竖线闪烁，比方块更接近现代产品的表达 */
 .caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: currentColor;
   animation: blink 1s steps(2, start) infinite;
-  color: var(--el-color-primary);
 }
 
 @keyframes blink {
   to {
-    visibility: hidden;
+    opacity: 0;
   }
 }
 
-.sources {
+.source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--el-border-color);
-  font-size: 12px;
-  line-height: 1.5;
+  padding-top: 10px;
+  border-top: 1px dashed var(--app-border);
 }
 
-.sources-title {
-  color: #909399;
-  margin-right: 4px;
+.source-label {
+  font-size: 12px;
+  color: var(--app-text-3);
 }
 
 .source-chip {
-  display: inline-block;
-  margin: 0 6px 4px 0;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--el-fill-color-light);
-  color: #606266;
-  /* 现在是 <button>，要清掉浏览器默认的边框和字体，否则会鼓出来一圈 */
+  padding: 2px 8px;
   border: none;
-  font: inherit;
+  border-radius: var(--app-r-full);
+  background: var(--app-surface-2);
+  color: var(--app-text-2);
   font-size: 12px;
-  line-height: 1.5;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: all var(--app-dur) var(--app-ease);
 }
 
 .source-chip:hover {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
+  background: var(--app-primary-weak);
+  color: var(--app-primary);
 }
 
-/* 抽屉里的 PDF 占满可用高度 */
-.pdf-frame {
+.refused {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #d48a00;
+}
+
+.meta {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--app-text-3);
+}
+
+/* 消息入场：淡入 + 轻微上移，时长压到 0.28s，不拖沓 */
+.msg-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.msg-enter-active {
+  transition:
+    opacity var(--app-dur-slow) var(--app-ease),
+    transform var(--app-dur-slow) var(--app-ease);
+}
+
+/* ========== 空态 ========== */
+.empty {
+  max-width: var(--app-content-max);
+  margin: 8vh auto 0;
+  text-align: center;
+}
+
+.empty-orb {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--app-primary);
+  background: var(--app-primary-weak);
+}
+
+.empty h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.empty p {
+  margin: 0 0 20px;
+  font-size: 13px;
+  color: var(--app-text-3);
+}
+
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.example {
+  padding: 7px 14px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-r-full);
+  background: var(--app-surface);
+  color: var(--app-text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all var(--app-dur) var(--app-ease);
+}
+
+.example:hover {
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+  transform: translateY(-1px);
+}
+
+/* ========== 输入区 ========== */
+.composer {
+  padding: 8px 32px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer-box {
   width: 100%;
-  height: 100%;
+  max-width: var(--app-content-max);
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-r-lg);
+  box-shadow: var(--app-shadow-sm);
+  transition:
+    border-color var(--app-dur) var(--app-ease),
+    box-shadow var(--app-dur) var(--app-ease);
+}
+
+/* 聚焦时给一圈主色光晕，这是"能输入"的最强提示 */
+.composer-box:focus-within {
+  border-color: var(--app-primary);
+  box-shadow: 0 0 0 3px var(--app-primary-weak);
+}
+
+.composer-box textarea {
+  flex: 1;
   border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--app-text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  max-height: 160px;
+  padding: 6px 0;
 }
 
-/* 去掉 el-drawer body 默认的 20px 内边距，否则 iframe 会缩一圈 */
-:deep(.el-drawer__body) {
-  padding: 0;
+.composer-box textarea::placeholder {
+  color: var(--app-text-3);
+}
+
+.icon-btn {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--app-r-sm);
+  cursor: pointer;
+  transition: all var(--app-dur) var(--app-ease);
+}
+
+.icon-btn.send {
+  background: var(--app-primary);
+  color: #fff;
+}
+
+.icon-btn.send:hover:not(:disabled) {
+  background: var(--app-primary-hover);
+}
+
+.icon-btn.send:disabled {
+  background: var(--app-surface-2);
+  color: var(--app-text-3);
+  cursor: not-allowed;
+}
+
+.icon-btn.stop {
+  background: var(--app-surface-2);
+  color: var(--app-text-2);
+}
+
+.icon-btn.stop:hover {
+  background: var(--app-surface-3);
+}
+
+.composer-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+/* ========== 右栏 ========== */
+.citations {
+  display: flex;
+  flex-direction: column;
+  background: var(--app-surface);
+  border-left: 1px solid var(--app-border);
+  min-height: 0;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 18px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.panel-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--app-r-full);
+  background: var(--app-surface-2);
+  color: var(--app-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  display: grid;
+  place-items: center;
+}
+
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.citation-card {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-r);
+  background: var(--app-surface);
+  cursor: pointer;
+  transition: all var(--app-dur) var(--app-ease);
+}
+
+.citation-card:hover {
+  border-color: var(--app-primary);
+  box-shadow: var(--app-shadow-sm);
+  transform: translateY(-1px);
+}
+
+.citation-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.citation-idx {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--app-primary-weak);
+  color: var(--app-primary);
+  font-size: 11px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.citation-doc {
+  font-size: 12.5px;
+  color: var(--app-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.citation-meta {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--app-text-3);
+}
+
+.score {
+  color: var(--app-text-2);
+}
+
+/* 相关度条：长度表示余弦相似度，暗色下也清晰 */
+.score-bar {
+  margin-top: 6px;
+  height: 3px;
+  border-radius: var(--app-r-full);
+  background: var(--app-surface-2);
+  overflow: hidden;
+}
+
+.score-bar i {
+  display: block;
   height: 100%;
+  background: var(--app-primary);
+  border-radius: var(--app-r-full);
+  transition: width var(--app-dur-slow) var(--app-ease);
 }
 
+.panel-empty {
+  margin: 24px 6px;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--app-text-3);
+}
+
+/* ========== 抽屉 ========== */
 .drawer-header {
   display: flex;
   align-items: center;
@@ -478,7 +957,7 @@ onUnmounted(() => {
 .drawer-link {
   font-size: 12px;
   font-weight: 400;
-  color: var(--el-color-primary);
+  color: var(--app-primary);
   text-decoration: none;
 }
 
@@ -486,22 +965,38 @@ onUnmounted(() => {
   text-decoration: underline;
 }
 
-.refused {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--el-color-warning);
+.pdf-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
 }
 
-.meta {
-  margin-top: 6px;
-  font-size: 11px;
-  color: #c0c4cc;
+:deep(.el-drawer__body) {
+  padding: 0;
+  height: 100%;
 }
 
-.composer {
-  display: flex;
-  gap: 12px;
-  align-items: flex-end;
-  margin-top: 12px;
+/* ========== 响应式：窄屏依次收起右栏、左栏 ========== */
+@media (max-width: 1280px) {
+  .chat-layout {
+    grid-template-columns: var(--app-sidebar-w) minmax(0, 1fr);
+  }
+  .citations {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .chat-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar {
+    display: none;
+  }
+  .messages,
+  .composer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
 }
 </style>
