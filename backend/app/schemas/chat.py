@@ -12,6 +12,9 @@ class AskRequest(BaseModel):
 
 class SourceRef(BaseModel):
     chunk_id: str
+    # 文档 id：前端据此拼 /api/documents/{id}/file 打开原文。
+    # 可空是为了兼容早期入库、还没有这个字段的历史消息
+    document_id: int | None = None
     doc_name: str
     page_no: int
     score: float

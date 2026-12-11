@@ -69,6 +69,11 @@ export interface DocumentItem {
 export interface SourceRef {
   /** 形如 "1:23"，即 文档id:块序号，可用于精确定位 */
   chunk_id: string
+  /**
+   * 文档 id，用于拼 /api/documents/{id}/file 打开原文。
+   * 可空：早期入库的历史消息里没有这个字段，前端会用 chunk_id 兜底解析。
+   */
+  document_id?: number | null
   /** 文档名（不含 .pdf 后缀），用于显示《xxx》第N页 */
   doc_name: string
   /** 出处页码，1-based */

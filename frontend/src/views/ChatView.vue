@@ -34,6 +34,39 @@ const streaming = ref(false)
 const conversationId = ref<number | null>(null)
 const listRef = ref<HTMLDivElement | null>(null)
 
+// ---- 原文预览抽屉 ----
+const previewVisible = ref(false)
+/** 当前预览的文档 id 与页码，用来拼 iframe 地址 */
+const previewDocId = ref<number | null>(null)
+const previewPage = ref(1)
+const previewTitle = ref('')
+
+/**
+ * 点击出处：打开原文并跳到对应页。
+ *
+ * 用浏览器的内置 PDF 查看器（iframe + #page=N），不引 pdf.js：
+ * 省掉一个依赖和 worker 配置，而 Chromium 内核本身就支持 #page 锚点。
+ * 代价是不能自定义高亮，但对"看原文"这个需求已经够用。
+ */
+function openSource(source: SourceRef) {
+  // 老消息的 sources 里可能没有 document_id，从 chunk_id（"docId:index"）里兜底解析
+  const docId = source.document_id ?? Number(String(source.chunk_id).split(':', 1)[0])
+  if (!docId || Number.isNaN(docId)) {
+    ElMessage.warning('这条引用缺少文档信息，无法打开原文')
+    return
+  }
+  previewDocId.value = docId
+  previewPage.value = source.page_no
+  previewTitle.value = `《${source.doc_name}》第 ${source.page_no} 页`
+  previewVisible.value = true
+}
+
+/** iframe 地址：加 #page 和 zoom 参数，浏览器会自动定位并适配宽度 */
+const previewUrl = computed(() => {
+  if (previewDocId.value === null) return ''
+  return `/api/documents/${previewDocId.value}/file#page=${previewPage.value}&zoom=page-width`
+})
+
 let controller: AbortController | null = null
 
 async function scrollToBottom() {
@@ -202,9 +235,17 @@ onUnmounted(() => {
 
             <div v-if="m.sources.length" class="sources">
               <span class="sources-title">出处</span>
-              <span v-for="(s, idx) in m.sources" :key="s.chunk_id" class="source-chip">
+              <!-- 点击打开原文：按钮化处理，键盘也能聚焦 -->
+              <button
+                v-for="(s, idx) in m.sources"
+                :key="s.chunk_id"
+                type="button"
+                class="source-chip"
+                :title="`打开《${s.doc_name}》第 ${s.page_no} 页`"
+                @click="openSource(s)"
+              >
                 [{{ idx + 1 }}] {{ s.doc_name }} · 第{{ s.page_no }}页
-              </span>
+              </button>
             </div>
 
             <div v-if="m.refused" class="refused">未在资料中找到依据，未作回答</div>
@@ -228,6 +269,25 @@ onUnmounted(() => {
         </el-button>
       </div>
     </section>
+
+    <!-- 原文预览：右侧抽屉，宽度够大才看得清 PDF -->
+    <el-drawer
+      v-model="previewVisible"
+      direction="rtl"
+      size="55%"
+      destroy-on-close
+    >
+      <template #header>
+        <div class="drawer-header">
+          <span>{{ previewTitle }}</span>
+          <!-- 兜底：个别浏览器在 iframe 里不认 #page 锚点，让它新开标签页 -->
+          <a v-if="previewUrl" :href="previewUrl" target="_blank" rel="noopener" class="drawer-link">
+            在新标签页打开
+          </a>
+        </div>
+      </template>
+      <iframe v-if="previewUrl" :src="previewUrl" class="pdf-frame" :title="previewTitle" />
+    </el-drawer>
   </div>
 </template>
 
@@ -379,6 +439,51 @@ onUnmounted(() => {
   border-radius: 4px;
   background: var(--el-fill-color-light);
   color: #606266;
+  /* 现在是 <button>，要清掉浏览器默认的边框和字体，否则会鼓出来一圈 */
+  border: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.source-chip:hover {
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+}
+
+/* 抽屉里的 PDF 占满可用高度 */
+.pdf-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+/* 去掉 el-drawer body 默认的 20px 内边距，否则 iframe 会缩一圈 */
+:deep(.el-drawer__body) {
+  padding: 0;
+  height: 100%;
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.drawer-link {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+
+.drawer-link:hover {
+  text-decoration: underline;
 }
 
 .refused {

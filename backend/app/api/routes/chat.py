@@ -34,9 +34,18 @@ def _best_score(hits: list[dict[str, Any]]) -> float:
     """
     return max((float(h["score"]) for h in hits), default=0.0)
 
+
 def _source_dict(hit: dict[str, Any]) -> dict[str, Any]:
+    # chunk_id 的格式是 "{document_id}:{chunk_index}"，顺手解出文档 id，
+    # 前端用它拼 /api/documents/{id}/file 打开原文
+    try:
+        document_id = int(str(hit["chunk_id"]).split(":", 1)[0])
+    except (KeyError, ValueError):
+        document_id = None
+
     return {
         "chunk_id": hit["chunk_id"],
+        "document_id": document_id,
         "doc_name": hit["doc_name"],
         "page_no": hit["page_no"],
         "score": round(float(hit["score"]), 4),
