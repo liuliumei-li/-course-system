@@ -66,6 +66,63 @@ def chunk_document(
     return chunks, skipped
 
 
+def chunk_time_segments(
+    segments: list, window_seconds: int = 45, max_chars: int = 500
+) -> list[Chunk]:
+    """把带时间戳的转写段落合并成"时间窗"知识块。
+
+    视频没有"页"，能定位的最小单位是时间。切分策略：
+      - 连续累积段落，直到时长接近 window_seconds 或字数接近 max_chars
+      - 每个块的 location_value = 该窗口**起始秒数**，点击引用时从这一秒开始播
+
+    为什么按时间窗而不是一句一块：
+    一句话平均十几字，太碎，检索时上下文不足；45 秒通常能覆盖一个完整知识点。
+    """
+    chunks: list[Chunk] = []
+    index = 0
+
+    buffer: list[str] = []
+    window_start: float | None = None
+    buffer_chars = 0
+
+    for seg in segments:
+        if window_start is None:
+            window_start = seg.start
+
+        buffer.append(seg.text)
+        buffer_chars += len(seg.text)
+
+        span = seg.end - window_start
+        if span >= window_seconds or buffer_chars >= max_chars:
+            chunks.append(
+                Chunk(
+                    page_no=0,  # 视频没有页码，这个字段留 0 仅供兼容
+                    chunk_index=index,
+                    text="".join(buffer),
+                    location_type="time",
+                    location_value=int(window_start),
+                )
+            )
+            index += 1
+            buffer = []
+            buffer_chars = 0
+            window_start = None
+
+    # 收尾：剩下的不足一个窗口也要成块，否则最后几十秒会丢
+    if buffer and window_start is not None:
+        chunks.append(
+            Chunk(
+                page_no=0,
+                chunk_index=index,
+                text="".join(buffer),
+                location_type="time",
+                location_value=int(window_start),
+            )
+        )
+
+    return chunks
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     from pathlib import Path

@@ -27,6 +27,11 @@ rank-bm25==0.2.2      # BM25 关键词检索，纯 Python 实现
 python-pptx==1.0.2    # PPTX → 逐页文本（一张幻灯片 = 一页）
 python-docx==1.2.0    # DOCX 元信息（按页解析走 LibreOffice 转 PDF）
 
+# ---- 视频转写 ----
+faster-whisper==1.2.1 # 本地 ASR，CPU int8 约 15–25 秒/分钟音频
+                      # 依赖 av（音频解码）；PyAV 19 删了 metadata_errors 参数，
+                      # asr.py 里有兼容垫片，不锁 av 版本
+
 # 说明：曾使用 chromadb + langchain-chroma，但其 Rust SQLite 后端在本机
 # 安全策略下无法打开数据库（sqlx code 14），已改为 numpy 自实现并移除依赖。
 # 详见 README「已知取舍」。

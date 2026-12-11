@@ -13,6 +13,8 @@ import type { UploadRequestOptions } from 'element-plus'
 import { getCourse, listDocuments } from '@/api/course'
 import { uploadDocument } from '@/api/document'
 import type { Course, DocumentItem, DocumentStatus } from '@/api/types'
+import VideoPlayer from '@/components/VideoPlayer.vue'
+import { formatSeconds } from '@/utils/location'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +26,24 @@ const course = ref<Course | null>(null)
 const docs = ref<DocumentItem[]>([])
 const loading = ref(false)
 const uploading = ref(false)
+
+// ---- 课件预览 ----
+const previewVisible = ref(false)
+const previewKind = ref<'pdf' | 'video'>('pdf')
+const previewDocId = ref<number | null>(null)
+const previewTitle = ref('')
+
+/** 视频的秒数不需要定位，PDF/PPT/DOCX 从头打开即可 */
+function openPreview(doc: DocumentItem) {
+  previewDocId.value = doc.id
+  previewTitle.value = doc.filename
+  previewKind.value = doc.media_type === 'video' ? 'video' : 'pdf'
+  previewVisible.value = true
+}
+
+const previewFileUrl = computed(() =>
+  previewDocId.value === null ? '' : `/api/documents/${previewDocId.value}/file`,
+)
 
 /** 这些状态表示"后台还在干活"，需要继续轮询 */
 const ACTIVE_STATUS: DocumentStatus[] = ['pending', 'parsing', 'indexing']
@@ -79,16 +99,20 @@ function stopPolling() {
  * 上传前的校验：类型和大小。
  * 返回 false 会中断上传，el-upload 不会发请求。
  */
-const ALLOWED_EXT = ['.pdf', '.pptx', '.docx']
+const ALLOWED_EXT = ['.pdf', '.pptx', '.docx', '.mp4', '.webm', '.mov']
 
 function beforeUpload(rawFile: File): boolean {
   const name = rawFile.name.toLowerCase()
   if (!ALLOWED_EXT.some((ext) => name.endsWith(ext))) {
-    ElMessage.error('只支持 PDF / PPTX / DOCX 文件')
+    ElMessage.error('只支持 PDF / PPTX / DOCX / MP4 文件')
     return false
   }
-  if (rawFile.size > 50 * 1024 * 1024) {
-    ElMessage.error('文件超过 50MB，请拆分后再传')
+  // 视频体积大得多，单独放宽到 500MB
+  const limit = name.endsWith('.mp4') || name.endsWith('.webm') || name.endsWith('.mov')
+    ? 500 * 1024 * 1024
+    : 50 * 1024 * 1024
+  if (rawFile.size > limit) {
+    ElMessage.error(`文件超过 ${Math.round(limit / 1024 / 1024)}MB，请压缩或分段后再传`)
     return false
   }
   return true
@@ -152,15 +176,22 @@ onUnmounted(stopPolling)
       accept=".pdf,.pptx,.docx"
     >
       <div class="uploader-inner" v-loading="uploading">
-        <p class="uploader-title">把 PDF 拖到这里，或点击选择文件</p>
+        <p class="uploader-title">把课件拖到这里，或点击选择文件</p>
         <p class="uploader-tip">
-          支持 PDF / PPTX / DOCX，单文件不超过 50MB；上传后自动解析、切块、向量化
+          支持 PDF / PPTX / DOCX / MP4；课件 50MB 以内，视频 500MB 以内
         </p>
       </div>
     </el-upload>
 
     <el-table :data="docs" v-loading="loading" stripe style="width: 100%; margin-top: 16px">
-      <el-table-column prop="filename" label="文件名" min-width="220" show-overflow-tooltip />
+      <el-table-column label="文件名" min-width="240">
+        <template #default="{ row }">
+          <span class="doc-name">{{ row.filename }}</span>
+          <el-tag v-if="row.media_type === 'video'" size="small" type="warning" class="type-tag">
+            视频
+          </el-tag>
+        </template>
+      </el-table-column>
 
       <el-table-column label="状态" width="120">
         <template #default="{ row }">
@@ -170,8 +201,25 @@ onUnmounted(stopPolling)
         </template>
       </el-table-column>
 
-      <el-table-column prop="page_count" label="页数" width="80" />
+      <!-- 视频显示时长，其余显示页数 -->
+      <el-table-column label="页数 / 时长" width="110">
+        <template #default="{ row }">
+          <span v-if="row.media_type === 'video'">
+            {{ formatSeconds(row.duration_sec ?? 0) }}
+          </span>
+          <span v-else>{{ row.page_count }}</span>
+        </template>
+      </el-table-column>
+
       <el-table-column prop="chunk_count" label="知识块" width="90" />
+
+      <el-table-column label="操作" width="90">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openPreview(row)">
+            {{ row.media_type === 'video' ? '播放' : '查看' }}
+          </el-button>
+        </template>
+      </el-table-column>
 
       <el-table-column label="上传时间" width="180">
         <template #default="{ row }">
@@ -189,6 +237,21 @@ onUnmounted(stopPolling)
     </el-table>
 
     <el-empty v-if="!loading && docs.length === 0" description="还没有资料，上传一个 PDF 试试" />
+
+    <!-- 课件预览：视频用播放器，其余用浏览器内置 PDF 查看器 -->
+    <el-drawer v-model="previewVisible" direction="rtl" size="60%" destroy-on-close>
+      <template #header>
+        <div class="drawer-header">
+          <span>{{ previewTitle }}</span>
+          <a :href="previewFileUrl" target="_blank" rel="noopener" class="drawer-link">
+            在新标签页打开
+          </a>
+        </div>
+      </template>
+
+      <VideoPlayer v-if="previewKind === 'video'" :src="previewFileUrl" />
+      <iframe v-else :src="previewFileUrl" class="pdf-frame" :title="previewTitle" />
+    </el-drawer>
   </div>
 </template>
 
@@ -232,6 +295,41 @@ onUnmounted(stopPolling)
   margin: 0 0 8px;
   font-size: 15px;
   color: #303133;
+}
+
+.doc-name {
+  margin-right: 8px;
+}
+
+.type-tag {
+  vertical-align: middle;
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.drawer-link {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+
+.pdf-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+:deep(.el-drawer__body) {
+  padding: 0;
+  height: 100%;
 }
 
 .uploader-tip {

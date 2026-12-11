@@ -13,8 +13,8 @@ from app.services import bm25_index, vector_store
 from app.core.config import get_settings
 from app.db.models import Chunk, Document
 from app.db.session import SessionLocal
-from app.services import convert
-from app.services.chunking import chunk_document
+from app.services import asr, convert
+from app.services.chunking import chunk_document, chunk_time_segments
 from app.services.embedding import embed_in_batches
 from app.services.parsing.docx import parse_docx
 from app.services.parsing.pdf import parse_pdf
@@ -22,9 +22,19 @@ from app.services.parsing.pptx import parse_pptx
 
 settings = get_settings()
 
-# 送去 embedding 的文本带出处前缀：模型看到"《xx》第3页"，
-# 回答时更容易生成正确页码引用。数据库里存的是不带前缀的干净原文。
-PREFIX = "《{doc_name}》第{page}页\n"
+# 送去 embedding 的文本带出处前缀：模型看到"《xx》第3页"或"《xx》12:34"，
+# 回答时更容易生成正确的引用。数据库里存的是不带前缀的干净原文。
+PREFIX = "《{doc_name}》{location}\n"
+
+
+def _embed_prefix(doc_name: str, chunk) -> str:
+    """按位置类型生成前缀：页 → 第N页，视频 → 分:秒。"""
+    if chunk.location_type == "time":
+        seconds = int(chunk.location_value)
+        location = f"{seconds // 60}:{seconds % 60:02d}"
+    else:
+        location = f"第{chunk.location_value}页"
+    return PREFIX.format(doc_name=doc_name, location=location)
 
 
 def _load_pages(document: Document):
@@ -63,15 +73,32 @@ def index_document(document_id: int) -> None:
         document.status = "parsing"
         session.commit()
 
-        pages = _load_pages(document)
-
         # PPT/DOCX 顺手转一份 PDF 供预览。失败不影响索引——
         # 没有 LibreOffice 时就是"能搜到但点不进去"，比整个索引失败好。
-        if (document.media_type or "pdf") in ("pptx", "docx"):
+        media_type = document.media_type or "pdf"
+        if media_type in ("pptx", "docx"):
             pdf = convert.to_pdf(document.stored_path)
             document.converted_path = str(pdf) if pdf else ""
 
-        chunks, skipped = chunk_document(pages, settings.chunk_size, settings.chunk_overlap)
+        if media_type == "video":
+            # 视频没有"页"，走时间窗切块
+            segments = asr.transcribe(document.stored_path)
+            if not segments:
+                raise ValueError("视频里没有识别出任何语音内容，可能是纯音乐或无人声")
+            chunks = chunk_time_segments(
+                segments, settings.video_chunk_seconds, settings.chunk_size
+            )
+            skipped = []
+            document.page_count = 0
+            document.duration_sec = segments[-1].end
+        else:
+            pages = _load_pages(document)
+            chunks, skipped = chunk_document(
+                pages, settings.chunk_size, settings.chunk_overlap
+            )
+            document.page_count = len(pages)
+            document.duration_sec = None
+
         if not chunks:
             raise ValueError(
                 f"没有解析出任何文本（跳过页：{skipped}），"
@@ -95,7 +122,7 @@ def index_document(document_id: int) -> None:
                 for chunk in chunks
             ]
         )
-        document.page_count = len(pages)
+        # page_count / duration_sec 已在解析分支里按媒介设好，这里只更新块数
         document.chunk_count = len(chunks)
         document.status = "indexing"
         session.commit()
@@ -103,7 +130,7 @@ def index_document(document_id: int) -> None:
         # ---------- 3. 向量化 ----------
         doc_name = document.filename.rsplit(".", 1)[0]
         texts = [
-            PREFIX.format(doc_name=doc_name, page=chunk.page_no) + chunk.text
+            _embed_prefix(doc_name, chunk) + chunk.text
             for chunk in chunks
         ]
         vectors = embed_in_batches(texts)

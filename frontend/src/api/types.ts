@@ -51,7 +51,11 @@ export interface DocumentItem {
   /** 用户上传时的原始文件名，引用里显示的就是它 */
   filename: string
   file_type: string
+  /** pdf / pptx / docx / video —— 决定用哪种查看器 */
+  media_type?: string
   page_count: number
+  /** 视频时长（秒），非视频为 null */
+  duration_sec?: number | null
   chunk_count: number
   status: DocumentStatus
   /** 失败原因，成功时是空字符串 */

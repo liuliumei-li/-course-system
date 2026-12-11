@@ -19,6 +19,7 @@ import { ElMessage } from 'element-plus'
 
 import { askStream, listConversations, listMessages } from '@/api/chat'
 import type { Conversation, SourceRef } from '@/api/types'
+import VideoPlayer from '@/components/VideoPlayer.vue'
 import { formatLocation } from '@/utils/location'
 
 interface ChatMessage {
@@ -44,8 +45,12 @@ const activeIndex = ref<number | null>(null)
 
 // ---- 原文预览抽屉 ----
 const previewVisible = ref(false)
+/** pdf：用 iframe 内嵌 PDF；video：用 <video> 播放并 seek */
+const previewKind = ref<'pdf' | 'video'>('pdf')
 const previewDocId = ref<number | null>(null)
 const previewPage = ref(1)
+/** 视频的起始秒数 */
+const previewStart = ref(0)
 const previewTitle = ref('')
 
 let controller: AbortController | null = null
@@ -122,21 +127,37 @@ function openSource(source: SourceRef) {
     ElMessage.warning('这条引用缺少文档信息，无法打开原文')
     return
   }
-  // 视频（time 类型）的查看器在 Day 3 接入，这里先只处理页
+
+  previewDocId.value = docId
+
   if (source.location_type === 'time') {
-    ElMessage.info('视频跳转将在下一步支持')
+    // 视频：跳到该秒开始播
+    const start = source.location_value ?? 0
+    previewKind.value = 'video'
+    previewStart.value = start
+    previewTitle.value = `《${source.doc_name}》${formatLocation(source)}`
+    previewVisible.value = true
     return
   }
+
+  // PDF / PPT / DOCX：打开对应页
   const page = source.location_value ?? source.page_no
-  previewDocId.value = docId
+  previewKind.value = 'pdf'
   previewPage.value = page
   previewTitle.value = `《${source.doc_name}》第 ${page} 页`
   previewVisible.value = true
 }
 
-const previewUrl = computed(() => {
+/** PDF 的地址：带 #page 锚点，浏览器内置查看器会跳到对应页 */
+const previewPdfUrl = computed(() => {
   if (previewDocId.value === null) return ''
   return `/api/documents/${previewDocId.value}/file#page=${previewPage.value}&zoom=page-width`
+})
+
+/** 视频的地址：不加锚点，由播放器自己 seek */
+const previewVideoUrl = computed(() => {
+  if (previewDocId.value === null) return ''
+  return `/api/documents/${previewDocId.value}/file`
 })
 
 /** textarea 随内容长高，最多 160px，超出滚动 */
@@ -381,17 +402,34 @@ onUnmounted(() => controller?.abort())
       </div>
     </aside>
 
-    <!-- 原文预览 -->
+    <!-- 原文预览：PDF 用内嵌查看器，视频用播放器并跳到引用时间点 -->
     <el-drawer v-model="previewVisible" direction="rtl" size="55%" destroy-on-close>
       <template #header>
         <div class="drawer-header">
           <span>{{ previewTitle }}</span>
-          <a v-if="previewUrl" :href="previewUrl" target="_blank" rel="noopener" class="drawer-link">
+          <a
+            v-if="previewKind === 'pdf' && previewPdfUrl"
+            :href="previewPdfUrl"
+            target="_blank"
+            rel="noopener"
+            class="drawer-link"
+          >
             在新标签页打开
           </a>
         </div>
       </template>
-      <iframe v-if="previewUrl" :src="previewUrl" class="pdf-frame" :title="previewTitle" />
+
+      <VideoPlayer
+        v-if="previewKind === 'video' && previewVideoUrl"
+        :src="previewVideoUrl"
+        :start="previewStart"
+      />
+      <iframe
+        v-else-if="previewPdfUrl"
+        :src="previewPdfUrl"
+        class="pdf-frame"
+        :title="previewTitle"
+      />
     </el-drawer>
   </div>
 </template>

@@ -24,8 +24,15 @@ router = APIRouter()
 settings = get_settings()
 
 # 白名单而非黑名单：只放行确定认识的格式。
-# 后缀 → media_type，两者一致（pdf/pptx/docx），视频到 Day 3 再加
-ALLOWED_SUFFIX = {".pdf": "pdf", ".pptx": "pptx", ".docx": "docx"}
+# 后缀 → media_type；视频统一归为 video（内部再按扩展名区分播放类型）
+ALLOWED_SUFFIX = {
+    ".pdf": "pdf",
+    ".pptx": "pptx",
+    ".docx": "docx",
+    ".mp4": "video",
+    ".webm": "video",
+    ".mov": "video",
+}
 
 
 @router.post("", response_model=CourseOut, status_code=status.HTTP_201_CREATED, summary="创建课程")

@@ -13,10 +13,15 @@ SYSTEM_PROMPT = """你是软件工程课程的助教，只依据给定的资料�
 
 
 def _strip_prefix(text: str) -> str:
+    """去掉首行的《文档名》第N页 / 《文档名》12:34 前缀。
+
+    两种位置形式都要认：页码含"第…页"，时间含"分:秒"。
+    """
     first, sep, rest = text.partition("\n")
-    if sep and first.startswith("《") and ("第" in first):
+    if sep and first.startswith("《") and ("第" in first or ":" in first):
         return rest
     return text
+
 
 def format_context(hits: list[dict[str, Any]]) -> str:
     blocks = []

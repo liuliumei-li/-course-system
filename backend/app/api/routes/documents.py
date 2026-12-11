@@ -13,6 +13,17 @@ from app.services.indexing import index_document
 
 router = APIRouter()
 
+# 浏览器对不同容器要求不同的 MIME，给错会变成下载而不是播放
+_VIDEO_MIME = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+}
+
+
+def _video_mime(suffix: str) -> str:
+    return _VIDEO_MIME.get(suffix.lower(), "video/mp4")
+
 
 def to_document_out(document: Document) -> DocumentOut:
     """ORM → 出参。抽成函数，是为了上传接口能复用它（避免两处各写一遍映射）。"""
@@ -77,6 +88,20 @@ def get_document_file(document_id: int, db: Session = Depends(get_db)) -> FileRe
         raise HTTPException(status_code=404, detail=f"文档 {document_id} 不存在")
 
     media_type = document.media_type or "pdf"
+
+    if media_type == "video":
+        # 视频直接返回原文件：<video> 标签靠 Range 请求拖动进度条，
+        # FileResponse 会自动处理 206 Partial Content。
+        path = Path(document.stored_path)
+        if not path.exists():
+            raise HTTPException(status_code=410, detail=f"文件已丢失：{document.filename}")
+        return FileResponse(
+            path,
+            media_type=_video_mime(path.suffix),
+            filename=document.filename,
+            content_disposition_type="inline",
+        )
+
     converted = Path(document.converted_path) if document.converted_path else None
 
     if converted is not None and converted.exists():
