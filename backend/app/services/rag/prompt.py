@@ -13,19 +13,15 @@ SYSTEM_PROMPT = """你是软件工程课程的助教，只依据给定的资料�
 
 
 def _strip_prefix(text: str) -> str:
-    """去掉片段首行的《文档名》第N页前缀（出处改由 [编号] 标注）。"""
     first, sep, rest = text.partition("\n")
-    if sep and first.startswith("《") and "第" in first and first.endswith("页"):
+    if sep and first.startswith("《") and ("第" in first):
         return rest
     return text
-
 
 def format_context(hits: list[dict[str, Any]]) -> str:
     blocks = []
     for index, hit in enumerate(hits, start=1):
-        blocks.append(
-            f"[{index}] {hit['doc_name']} 第{hit['page_no']}页\n{_strip_prefix(hit['text'])}"
-        )
+        blocks.append(f"[{index}] {hit['doc_name']} {format_location(hit)}\n{_strip_prefix(hit['text'])}")
     return "\n\n".join(blocks)
 
 
@@ -48,3 +44,15 @@ def build_messages(
         messages.append((role, item["content"]))
     messages.append(("human", build_user_message(question, hits)))
     return messages
+
+def format_location(hit: dict) -> str:
+    """把位置渲染成人话。
+
+    这是全项目唯一允许写"第 N 页 / 12:34"的地方——
+    各处自己拼字符串，早晚会出现「第 3 页」和「3:00」混着显示。
+    """
+    if hit.get("location_type") == "time":
+        seconds = int(hit.get("location_value", 0))
+        return f"{seconds // 60}:{seconds % 60:02d}"
+    value = hit.get("location_value") or hit.get("page_no") or 0
+    return f"第{value}页"

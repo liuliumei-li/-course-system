@@ -28,10 +28,21 @@ QUESTIONS = Path(__file__).resolve().parents[1] / "eval" / "questions.json"
 settings = get_settings()
 
 
+def page_of(hit: dict) -> int:
+    """取出"页"这个位置。
+
+    位置抽象之后，页码可能放在 location_value 里（新数据）或 page_no 里（老数据）。
+    视频块（time）没有页码，返回 -1，永远不会命中按页标注的题。
+    """
+    if hit.get("location_type") == "time":
+        return -1
+    return int(hit.get("location_value") or hit.get("page_no") or 0)
+
+
 def is_hit(hit: dict, answer_pages: list[dict]) -> bool:
     """命中的块是否落在答案页集合里：文档名和页码都要对上。"""
     return any(
-        hit["doc_name"] == a["doc"] and hit["page_no"] == a["page"] for a in answer_pages
+        hit["doc_name"] == a["doc"] and page_of(hit) == a["page"] for a in answer_pages
     )
 
 

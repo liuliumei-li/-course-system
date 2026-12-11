@@ -47,7 +47,10 @@ def _source_dict(hit: dict[str, Any]) -> dict[str, Any]:
         "chunk_id": hit["chunk_id"],
         "document_id": document_id,
         "doc_name": hit["doc_name"],
-        "page_no": hit["page_no"],
+        "page_no": hit.get("page_no", 0),
+        # 位置抽象：前端优先读这两个字段（第 N 页 / 12:34）
+        "location_type": hit.get("location_type", "page"),
+        "location_value": int(hit.get("location_value") or hit.get("page_no") or 0),
         "score": round(float(hit["score"]), 4),
     }
 

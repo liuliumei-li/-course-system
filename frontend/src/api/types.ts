@@ -78,6 +78,13 @@ export interface SourceRef {
   doc_name: string
   /** 出处页码，1-based */
   page_no: number
+  /**
+   * 位置类型：page（页码）或 time（视频起始秒数）。
+   * 老消息里没有这个字段，渲染时按 page 处理。
+   */
+  location_type?: 'page' | 'time'
+  /** 页码或起始秒数 */
+  location_value?: number
   /** 余弦相似度，0–1，越大越相关。M4-3 会用它画相关度条 */
   score: number
 }

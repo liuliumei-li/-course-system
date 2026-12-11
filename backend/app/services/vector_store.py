@@ -77,6 +77,8 @@ def upsert_chunks(document_id: int, items: list[dict[str, Any]]) -> None:
                 "document_id": int(document_id),
                 "course_id": int(it["course_id"]),
                 "page_no": int(it["page_no"]),
+                "location_type": str(it.get("location_type", "page")),
+                "location_value": int(it.get("location_value", it["page_no"])),
                 "chunk_index": int(it["chunk_index"]),
                 "doc_name": str(it["doc_name"]),
                 "text": it["text"],
@@ -118,7 +120,12 @@ def query(
             "chunk_id": meta[i]["chunk_id"],
             "text": meta[i]["text"],
             "doc_name": meta[i]["doc_name"],
-            "page_no": meta[i]["page_no"],
+            "page_no": meta[i].get("page_no", 0),
+            # 位置抽象：老元数据没有这两个字段时按 page 兜底
+            "location_type": meta[i].get("location_type", "page"),
+            "location_value": int(
+                meta[i].get("location_value") or meta[i].get("page_no") or 0
+            ),
             "score": float(scores[i]),
         }
         for i in top_indices

@@ -75,9 +75,14 @@ def _build(course_id: int) -> tuple[BM25Okapi, list[dict[str, Any]]]:
                 "chunk_id": f"{chunk.document_id}:{chunk.chunk_index}",
                 "doc_name": filename.rsplit(".", 1)[0],
                 "page_no": chunk.page_no,
+                # 位置抽象：与向量结果保持同一套字段
+                "location_type": chunk.location_type or "page",
+                "location_value": chunk.location_value or chunk.page_no,
                 "text": chunk.content,
                 # BM25 命中没有余弦分，统一填 0.0，方便上层做阈值判断时求 max
                 "score": 0.0,
+                "location_type": getattr(chunk, "location_type", "page") or "page",
+                "location_value": getattr(chunk, "location_value", 0) or chunk.page_no,
             }
         )
 

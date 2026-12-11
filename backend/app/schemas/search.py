@@ -13,7 +13,10 @@ class SearchRequest(BaseModel):
 class SearchHit(BaseModel):
     chunk_id: str      # 形如 "1:12"，即 文档id:块序号
     doc_name: str      # 《第3章-软件需求》 里的书名号内部分
-    page_no: int       # 出处页码，前端点它跳 PDF 对应页
+    page_no: int       # 老字段，保留兼容
+    # 位置：page（页码）或 time（视频起始秒数）
+    location_type: str = "page"
+    location_value: int = 0
     score: float       # 余弦相似度，越大越相关
     text: str          # 片段原文（带出处前缀，便于直接展示）
 

@@ -16,9 +16,11 @@ MIN_PAGE_CHARS = 20
 
 @dataclass
 class Chunk:
-    page_no: int       # 出处页码（1-based）
-    chunk_index: int   # 文档内全局递增，与向量库 id 对齐
+    page_no: int
+    chunk_index: int
     text: str
+    location_type: str = "page"     # page | time
+    location_value: int = 0         # 页码 或 起始秒数
 
 
 def split_page_text(text: str, size: int, overlap: int) -> list[str]:
@@ -58,7 +60,7 @@ def chunk_document(
             skipped.append(page.page_no)
             continue
         for piece in split_page_text(text, size, overlap):
-            chunks.append(Chunk(page_no=page.page_no, chunk_index=index, text=piece))
+            chunks.append(Chunk(page_no=page.page_no, chunk_index=index, text=piece, location_type="page", location_value=page.page_no))
             index += 1
 
     return chunks, skipped

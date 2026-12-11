@@ -19,6 +19,7 @@ import { ElMessage } from 'element-plus'
 
 import { askStream, listConversations, listMessages } from '@/api/chat'
 import type { Conversation, SourceRef } from '@/api/types'
+import { formatLocation } from '@/utils/location'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -121,9 +122,15 @@ function openSource(source: SourceRef) {
     ElMessage.warning('这条引用缺少文档信息，无法打开原文')
     return
   }
+  // 视频（time 类型）的查看器在 Day 3 接入，这里先只处理页
+  if (source.location_type === 'time') {
+    ElMessage.info('视频跳转将在下一步支持')
+    return
+  }
+  const page = source.location_value ?? source.page_no
   previewDocId.value = docId
-  previewPage.value = source.page_no
-  previewTitle.value = `《${source.doc_name}》第 ${source.page_no} 页`
+  previewPage.value = page
+  previewTitle.value = `《${source.doc_name}》第 ${page} 页`
   previewVisible.value = true
 }
 
@@ -299,7 +306,7 @@ onUnmounted(() => controller?.abort())
                   class="source-chip"
                   @click.stop="openSource(s)"
                 >
-                  [{{ idx + 1 }}] {{ s.page_no }} 页
+                  [{{ idx + 1 }}] {{ formatLocation(s) }}
                 </button>
               </div>
 
@@ -362,7 +369,7 @@ onUnmounted(() => controller?.abort())
               <span class="citation-doc">{{ s.doc_name }}</span>
             </div>
             <div class="citation-meta">
-              <span>第 {{ s.page_no }} 页</span>
+              <span>{{ formatLocation(s) }}</span>
               <span class="score">{{ (s.score * 100).toFixed(0) }}%</span>
             </div>
             <!-- 相关度条：让"为什么引用这一页"变得可见 -->

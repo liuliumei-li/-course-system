@@ -21,6 +21,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Float,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -89,6 +90,14 @@ class Document(Base):
     stored_path: Mapped[str] = mapped_column(String(512))
     file_type: Mapped[str] = mapped_column(String(16))  # pdf / pptx / docx
 
+    # pdf / pptx / docx / video
+    media_type: Mapped[str] = mapped_column(String(16), default="pdf")
+    # PPT/DOCX 转换出的 PDF 路径（视频为空）
+    converted_path: Mapped[str] = mapped_column(String(512), default="")
+    # 视频时长（秒），非视频为空
+    duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
     # page_count / chunk_count：索引进度与规模的可视化指标，
     # 前端不需要再查 chunks 表算 count(*)
     page_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -138,6 +147,13 @@ class Chunk(Base):
     # 引用回溯完全依赖它，错一位整个功能就废了
     page_no: Mapped[int] = mapped_column(Integer)
     # 🔒 文档内全局递增（不是每页从 0 开始），与向量库 id 的后半段严格对应
+
+    # 出处位置：page（页码）或 time（视频起始秒数）。
+    # 与 page_no 并存是刻意的：page_no 是老字段，location 是新抽象，
+    # 让两种数据都能读，避免一次性大迁移。
+    location_type: Mapped[str] = mapped_column(String(8), default="page", index=True)
+    location_value: Mapped[int] = mapped_column(Integer, default=0)
+
     chunk_index: Mapped[int] = mapped_column(Integer)
 
     # 存"干净原文"，不拼接《文档名》第N页前缀。

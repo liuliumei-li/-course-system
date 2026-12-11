@@ -16,7 +16,11 @@ class SourceRef(BaseModel):
     # 可空是为了兼容早期入库、还没有这个字段的历史消息
     document_id: int | None = None
     doc_name: str
-    page_no: int
+    # 老字段，保留兼容；新逻辑读下面两个
+    page_no: int = 0
+    # 位置：page（页码）或 time（视频起始秒数）
+    location_type: str = "page"
+    location_value: int = 0
     score: float
 
 

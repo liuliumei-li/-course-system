@@ -59,8 +59,10 @@ def index_document(document_id: int) -> None:
                     document_id=document.id,
                     course_id=document.course_id,
                     page_no=chunk.page_no,
+                    location_type=chunk.location_type,
+                    location_value=chunk.location_value,
                     chunk_index=chunk.chunk_index,
-                    content=chunk.text,       # 干净原文，无前缀
+                    content=chunk.text,
                     char_len=len(chunk.text),
                 )
                 for chunk in chunks
@@ -90,6 +92,8 @@ def index_document(document_id: int) -> None:
                     "doc_name": doc_name,
                     "text": text,
                     "embedding": vector,
+                    "location_type": chunk.location_type,
+                    "location_value": chunk.location_value,
                 }
                 for chunk, text, vector in zip(chunks, texts, vectors)
             ],
