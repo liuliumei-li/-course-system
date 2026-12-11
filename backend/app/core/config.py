@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     # ---- 存储 ----
     storage_dir: Path = BACKEND_DIR / "storage"
     upload_dir: Path = BACKEND_DIR / "storage" / "uploads"
-    chroma_dir: Path = BACKEND_DIR / "storage" / "chroma"
+    # 向量数据落在 storage/vectors.npz + vectors_meta.json，由 vector_store.py 直接管理
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'storage' / 'course_system.db').as_posix()}"
 
     # ---- LLM（DeepSeek，OpenAI 兼容协议）----
@@ -61,7 +61,7 @@ class Settings(BaseSettings):
 
     def ensure_dirs(self) -> None:
         """确保运行所需的目录存在（首次启动时调用）。"""
-        for path in (self.storage_dir, self.upload_dir, self.chroma_dir):
+        for path in (self.storage_dir, self.upload_dir):
             path.mkdir(parents=True, exist_ok=True)
 
 
