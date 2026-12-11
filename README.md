@@ -1,8 +1,9 @@
 # 课程学习智能问答与知识检索系统
 
-面向课程学习的 RAG 应用：把课程资料（课件 / 教材 / 讲义）建成知识库，学生提问时先检索相关片段、再基于片段作答，并给出出处（文档名 + 页码）。
+面向课程学习的 RAG 应用：把课程资料（课件 / 教材 / 讲义 / **教学视频**）建成知识库，学生提问时先检索相关片段、再基于片段作答，并给出来源——**PDF/PPT 给页码，视频给时间戳**。
 
-**技术栈**：Vue 3 + FastAPI + LangChain + DeepSeek + Ollama Embedding + numpy 向量检索 + SQLite
+**技术栈**：Vue 3 + FastAPI + LangChain + DeepSeek + Ollama Embedding + numpy 向量检索 + SQLite，
+多媒介解析用 pymupdf / python-pptx / LibreOffice / faster-whisper
 
 > 完整设计与实施计划见 [docs/项目路线图.md](docs/项目路线图.md)，
 > M1 的逐步实现见 [docs/M1-数据与索引.md](docs/M1-数据与索引.md)，
@@ -19,23 +20,25 @@
 | M2 检索 | ✅ 完成 | `/api/search` 返回带出处的片段，支持课程隔离与 `top_k` |
 | M3 问答 | ✅ 完成 | `/api/chat` + `/api/chat/stream`，引用标注、阈值拒答、多轮历史 |
 | M4 前端页面 | ✅ 完成 | 课程页 / 资料上传页 / 对话页（流式 + 引用）/ 会话历史侧栏 |
-| M5 优化与评测 | ✅ 完成 | 25 题评测集、BM25 混合检索（加权 RRF）、查询改写实验（负结果，已关闭） |
-| M6 收尾 | 🚧 进行中 | README 定稿、演示演练、答辩材料 |
+| M5 优化与评测 | ✅ 完成 | 33 题评测集（含跨媒介）、BM25 混合检索（加权 RRF）、查询改写实验（负结果，已关闭） |
+| M6 多媒介 | ✅ 完成 | PPTX / DOCX / 视频接入；ASR 转写与时间戳引用；按媒介分组的评测 |
+| M7 收尾 | 🚧 进行中 | README 定稿、演示演练、答辩材料 |
 
 **功能现状**
 
 一条完整的链路，全部能在浏览器里操作：
 
 1. 课程页 —— 新建 / 查看课程
-2. 资料页 —— 拖拽上传 PDF，实时看索引状态（排队中 → 解析中 → 向量化中 → 已完成）
+2. 课件库 —— 拖拽上传 **PDF / PPTX / DOCX / MP4**，卡片显示状态（排队中 → 解析中 → 向量化中 → 已完成）、页数或时长、知识块数；可查看/播放、删除
 3. 对话页 —— 提问后**逐字流式**回答，带 `[1][2]` 引用与出处标签，无关问题拒答，支持多轮追问
-4. 会话侧栏 —— 列出历史会话，点一条翻出完整对话记录
+4. 出处跳转 —— 引用 PDF/PPT/DOCX 时打开内嵌查看器并翻到对应页；引用视频时**打开播放器并跳到那一秒**
+5. 会话侧栏 —— 列出历史会话，点一条翻出完整对话记录
 
-还没做：登录鉴权（目前所有课程对所有人可见）、文档删除、重排（rerank）。
+还没做：登录鉴权（目前所有课程对所有人可见）、重排（rerank）、字幕文件导入。
 
 已验证版本（Python 3.14.8 / Node 24.16）：FastAPI 0.166、SQLAlchemy 2.1.10、LangChain 1.5.3、langchain-core 1.9.3、langchain-openai 1.8.8、Vue 3.5、Vite 8.4、Element Plus 2.14。
 
-**实测基线**（两份课件共 113 页，23351 字，112 个知识块）
+**实测基线**（5 份课件：2 PDF + 1 PPT + 1 Word + 1 视频，113 页 + 6 分钟视频，25755 字，127 个知识块）
 
 | 指标 | 数值 |
 |---|---|
@@ -112,26 +115,32 @@ course_system/
 │  │  ├─ schemas/                  # pydantic 请求响应模型，按领域拆分
 │  │  └─ services/
 │  │     ├─ parsing/pdf.py         # PDF → TextPage（保留页码）
+│  │     ├─ parsing/pptx.py        # PPTX → 每张幻灯片一页（含表格与备注）
+│  │     ├─ parsing/docx.py        # DOCX → 先转 PDF 再按页解析
 │  │     ├─ parsing/clean.py       # 版面行 → 语义段落
-│  │     ├─ chunking.py            # 按页切块，绝不跨页
+│  │     ├─ convert.py             # LibreOffice 转 PDF（profile / 临时目录 / 重试）
+│  │     ├─ asr.py                 # faster-whisper 转写 + 术语纠正 + 结果缓存
+│  │     ├─ chunking.py            # 按页切块 / 按时间窗切块
 │  │     ├─ embedding.py           # Ollama 批量编码
 │  │     ├─ vector_store.py        # 向量库封装（upsert / query / delete）
 │  │     ├─ bm25_index.py          # BM25 关键词索引（内存缓存 + 失效接口）
-│  │     ├─ indexing.py            # 索引编排 + 状态机
+│  │     ├─ indexing.py            # 索引编排 + 状态机（按媒介分流）
 │  │     └─ rag/                   # retriever / prompt / chain / rewriter
-│  ├─ eval/questions.json          # 25 题评测集（含答案页码与题型）
+│  ├─ eval/questions.json          # 33 题评测集（含答案位置、题型、媒介）
 │  ├─ scripts/                     # 一次性与诊断脚本（不属于产品代码）
 │  │  ├─ check_env.py              # 环境自检：库 / Ollama / DeepSeek
 │  │  ├─ check_db.py               # 表结构、索引、外键是否生效
+│  │  ├─ migrate_location.py       # 位置抽象的一次性迁移
 │  │  ├─ try_index.py              # 单文档离线索引与检索验证
 │  │  ├─ try_stream.py             # 消费 SSE，打印首字延迟与事件顺序
-│  │  ├─ eval_retrieval.py         # 评测：Recall@K / MRR / 拒答率 / 耗时
+│  │  ├─ eval_retrieval.py         # 评测：Recall@K / MRR / 拒答率 / 按媒介分组
 │  │  ├─ tune_rrf.py               # 扫 RRF 的 BM25 权重
 │  │  └─ probe_llm.py / probe_usage.py / probe_lc.py   # 延迟定位用
 │  └─ storage/                     # git 忽略
 │     ├─ course_system.db          # SQLite
 │     ├─ vectors.npz / vectors_meta.json   # 向量与元数据
-│     ├─ uploads/{course_id}/      # 上传的原文件
+│     ├─ uploads/{course_id}/      # 上传的原文件 + 转换出的预览 PDF + 转写缓存
+│     ├─ models/                   # ASR 模型权重（约 464MB）
 │     └─ samples/                  # 测试用课件
 ├─ frontend/
 │  ├─ src/
@@ -142,10 +151,12 @@ course_system/
 │  │  │  ├─ document.ts            # 上传、查状态
 │  │  │  └─ chat.ts                # SSE 流式问答（fetch + ReadableStream）
 │  │  ├─ composables/theme.ts      # 暗色模式切换（localStorage + prefers-color-scheme）
+│  │  ├─ components/VideoPlayer.vue # 视频播放器，支持从指定秒开始播
+│  │  ├─ utils/location.ts         # 位置格式化：「第 3 页」/「12:34」的唯一入口
 │  │  ├─ styles/tokens.css         # 设计令牌：颜色/间距/圆角/阴影/动效
 │  │  ├─ views/
 │  │  │  ├─ CoursesView.vue        # /courses           课程列表与新建
-│  │  │  ├─ DocumentsView.vue      # /courses/:id       上传 + 索引进度轮询
+│  │  │  ├─ DocumentsView.vue      # /courses/:id       课件库（卡片 + 预览 + 删除）
 │  │  │  └─ ChatView.vue           # /courses/:id/chat  三栏对话（历史 / 对话流 / 引用）
 │  │  ├─ router/index.ts
 │  │  ├─ App.vue  main.ts  styles/
@@ -176,6 +187,17 @@ ollama list                        # 确认模型在列表中
 ```
 
 - DeepSeek API Key（[platform.deepseek.com](https://platform.deepseek.com)）
+- **LibreOffice**（可选但强烈建议）：用于把 PPTX/DOCX 转成 PDF 以便在线预览。
+  没装也能解析和检索，只是这两类文件点「查看」会提示需要安装。
+
+```powershell
+winget install --id TheDocumentFoundation.LibreOffice --source winget
+# 装完新开终端验证
+soffice --version
+```
+
+- 视频转写模型（约 464MB）首次使用时自动下载到 `backend/storage/models`。
+  默认走国内镜像 `hf-mirror.com`，不需要手动配置。
 
 ### 1. 后端（窗口 A，保持运行）
 
@@ -207,9 +229,10 @@ npm run dev
 ### 3. 第一次使用（全部在浏览器里）
 
 1. **建课程** —— 课程页点「新建课程」，填「软件工程 / SE2026」
-2. **传资料** —— 点该课程的「资料」，把 PDF 拖进虚线框；表格里会显示「排队中 → 解析中 → 向量化中 → 已完成」，全程自动刷新
-3. **提问** —— 点「开始问答」，输入问题；回答逐字出现，下方列出 `[1][2]` 对应的文档与页码
-4. **翻历史** —— 左侧侧栏列出所有会话，点一条即可回看
+2. **传课件** —— 点该课程的「资料」，把 PDF / PPTX / DOCX / MP4 拖进虚线框；卡片会显示「排队中 → 解析中 → 向量化中 → 已完成」，全程自动刷新
+3. **提问** —— 点「开始问答」，输入问题；回答逐字出现，下方列出 `[1][2]` 对应的文档与位置
+4. **看出处** —— 点引用：PDF/PPT/DOCX 打开内嵌查看器并翻到该页；**视频打开播放器并跳到该秒**
+5. **翻历史** —— 左侧侧栏列出所有会话，点一条即可回看
 
 > 需要调试接口时，`/docs` 仍然可用：<http://127.0.0.1:8000/docs>。离线验证索引链路可以用
 > `python scripts/try_index.py "storage/samples/xxx.pdf"`，流式验证用
@@ -228,8 +251,11 @@ cd backend
 ### 5. 复现评测结果
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\eval_retrieval.py 5 vector    # 基线 81.0%
-.\.venv\Scripts\python.exe scripts\eval_retrieval.py 5 hybrid    # 当前 85.7%
+# 33 题（21 PDF / 3 PPT / 2 Word / 3 视频 / 4 拒答），末尾会打印按媒介分组的统计
+.\.venv\Scripts\python.exe scripts\eval_retrieval.py 5 hybrid
+
+# 只看 PDF、对比不同检索模式（需要先把非 PDF 课件挪走，否则语料不同）
+.\.venv\Scripts\python.exe scripts\eval_retrieval.py 5 vector
 ```
 
 ---
@@ -240,9 +266,12 @@ cd backend
 |---|---|---|
 | GET | `/api/health` | 健康检查（库 / Ollama / 模型配置） |
 | POST / GET | `/api/courses` | 新建 / 列出课程 |
-| POST | `/api/courses/{id}/documents` | 上传文档并触发后台索引（202） |
-| GET | `/api/courses/{id}/documents` | 课程下的文档列表与索引状态 |
+| POST | `/api/courses/{id}/documents` | 上传课件并触发后台索引（202） |
+| GET | `/api/courses/{id}/documents` | 课程下的课件列表与索引状态 |
 | GET | `/api/documents/{id}` | 单文档状态（前端轮询） |
+| GET | `/api/documents/{id}/file` | 预览文件：PDF 原样 / PPT&DOCX 给转换后的 PDF / 视频给 mp4 |
+| POST | `/api/documents/{id}/reindex` | 重建索引（改了切块参数、后装了 LibreOffice 时用） |
+| DELETE | `/api/documents/{id}` | 删除课件（文件 + 知识块 + 向量一并清理） |
 | POST | `/api/search` | 纯检索，不生成回答 |
 | POST | `/api/chat` | 问答（非流式） |
 | POST | `/api/chat/stream` | 问答（SSE 流式） |
@@ -255,12 +284,16 @@ SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）�
 
 ## 实现要点
 
-1. **页码优先**：切块绝不跨页，`page_no` 从 1 开始，保证「点击出处跳原文第 N 页」永不偏移。
-2. **前缀只在链路上拼**：数据库存干净原文；送 embedding 与送 prompt 时才拼 `《文档名》第N页`，前端高亮仍能精确匹配原文。
-3. **关系库是事实，向量库是缓存**：先写 `chunks` 再写向量，任一步失败都能从 `chunks` 重建向量，不必重新解析 PDF。
-4. **两级质量闸门**：检索分数低于 `MIN_RELEVANCE_SCORE`（0.40）直接拒答，不调模型——省时省钱，更重要的是不给编造的机会。
-5. **同步路由而非 async**：embedding 与 LLM 都是阻塞网络调用，写成 `def` 由 FastAPI 丢进线程池，避免卡住事件循环。
-6. **前端不用 EventSource**：SSE 需要 POST 一个 JSON body，而 `EventSource` 只支持 GET。改为 `fetch` + `ReadableStream` 手工解析 SSE 帧（按 `\n\n` 切帧，`TextDecoder(stream: true)` 处理中文被切断的情况）。
+1. **位置即引用**：所有知识块都带 `location_type`（`page` / `time`）与 `location_value`（页码 / 起始秒数）。
+   切块绝不跨页（视频绝不跨时间窗），所以「点引用跳原文」永不偏移。
+2. **前缀只在链路上拼**：数据库存干净原文；送 embedding 与送 prompt 时才拼 `《文档名》第N页` 或 `《文档名》12:34`。
+3. **关系库是事实，向量库是缓存**：先写 `chunks` 再写向量，任一步失败都能从 `chunks` 重建向量，不必重新解析。
+4. **统一成 PDF 再预览**：PPTX/DOCX 经 LibreOffice 转 PDF，浏览器用内置查看器渲染——不必为每种格式写一个前端查看器。
+5. **转写结果要缓存**：视频转写是整条链路最贵的一步（6 分钟视频约 50 秒 CPU），结果落成 `{uuid}.transcript.json`，
+   并用「模型 + 术语表」的哈希做配方指纹，参数一变缓存自动失效。
+6. **两级质量闸门**：检索分数低于 `MIN_RELEVANCE_SCORE`（0.40）直接拒答，不调模型——省时省钱，更重要的是不给编造的机会。
+7. **同步路由而非 async**：embedding、LLM、ASR 都是阻塞调用，写成 `def` 由 FastAPI 丢进线程池，避免卡住事件循环。
+8. **前端不用 EventSource**：SSE 需要 POST 一个 JSON body，而 `EventSource` 只支持 GET。改为 `fetch` + `ReadableStream` 手工解析 SSE 帧（按 `\n\n` 切帧，`TextDecoder(stream: true)` 处理中文被切断的情况）。
 7. **混合检索用 RRF 而不是分数相加**：余弦是 0–1、BM25 能到 30+，直接相加等于让 BM25 独裁。RRF 只看名次，天然免疫尺度差异；两路权重可配（实测 1:0.1 最优）。
 
 ---
@@ -313,3 +346,20 @@ SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）�
 - 代价是万级以上规模需要换成 HNSW 类索引，已封装为 `vector_store.py` 的四个函数，替换成本低。
 
 M5 计划与 FAISS 做一次对比实验，作为「自实现 vs 工业库」的评测素材。
+
+**PPTX/DOCX 走 LibreOffice 转 PDF，而不是自己解析版面。**
+
+- 浏览器不能原生渲染 pptx/docx，转换后三种格式共用同一个 `<iframe>` 查看器，省掉三套前端渲染逻辑；
+- 转换出的 PDF 有**真实页码**，与 `location_value` 天然对齐，引用跳转不用换算；
+- 代价：安装包约 700MB、单次转换 2–5 秒、复杂版式（动画、SmartArt）会走样。
+
+**视频用本地 ASR（faster-whisper small），而不是调用云端语音识别。**
+
+- 零 API 成本、可离线、隐私不出本机；6 分钟视频约 50 秒转写（CPU int8）；
+- 代价：中文同音字错误（"矩形"→"举行"、"用例"→"用力"），用一张术语纠正表缓解；
+  根治要靠更大的模型（medium/large），但 CPU 上会慢 3–5 倍，当前不值得。
+
+**转写结果落盘缓存，而不是每次索引都重算。**
+
+- 缓存键 = 源文件 mtime + (模型名 + 术语表) 哈希；参数一变自动失效，不会用到过期结果；
+- 效果：视频重建索引从 170 秒降到 1 秒。
