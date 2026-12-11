@@ -7,11 +7,11 @@
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 
 import { getCourse, listDocuments } from '@/api/course'
-import { uploadDocument } from '@/api/document'
+import { deleteDocument, reindexDocument, uploadDocument } from '@/api/document'
 import type { Course, DocumentItem, DocumentStatus } from '@/api/types'
 import VideoPlayer from '@/components/VideoPlayer.vue'
 import { formatSeconds } from '@/utils/location'
@@ -139,6 +139,39 @@ async function handleUpload(options: UploadRequestOptions) {
   }
 }
 
+/** 重建索引：用于补转换产物、改了切块参数、或上次失败重试 */
+async function handleReindex(doc: DocumentItem) {
+  try {
+    await reindexDocument(doc.id)
+    ElMessage.success(`已提交重建：${doc.filename}`)
+    await loadDocs()
+    startPolling()
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  }
+}
+
+/** 删除：二次确认，因为它会同时删掉文件、知识块和向量 */
+async function handleDelete(doc: DocumentItem) {
+  try {
+    await ElMessageBox.confirm(
+      `将删除「${doc.filename}」及其 ${doc.chunk_count} 个知识块，且不可恢复。确定吗？`,
+      '删除课件',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return // 用户点了取消
+  }
+
+  try {
+    await deleteDocument(doc.id)
+    ElMessage.success('已删除')
+    await loadDocs()
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  }
+}
+
 onMounted(async () => {
   loading.value = true
   await Promise.all([loadCourse(), loadDocs()])
@@ -184,14 +217,7 @@ onUnmounted(stopPolling)
     </el-upload>
 
     <el-table :data="docs" v-loading="loading" stripe style="width: 100%; margin-top: 16px">
-      <el-table-column label="文件名" min-width="240">
-        <template #default="{ row }">
-          <span class="doc-name">{{ row.filename }}</span>
-          <el-tag v-if="row.media_type === 'video'" size="small" type="warning" class="type-tag">
-            视频
-          </el-tag>
-        </template>
-      </el-table-column>
+      <el-table-column prop="filename" label="文件名" min-width="240" show-overflow-tooltip />
 
       <el-table-column label="状态" width="120">
         <template #default="{ row }">
@@ -213,11 +239,20 @@ onUnmounted(stopPolling)
 
       <el-table-column prop="chunk_count" label="知识块" width="90" />
 
-      <el-table-column label="操作" width="90">
+      <el-table-column label="操作" width="190">
         <template #default="{ row }">
           <el-button link type="primary" @click="openPreview(row)">
             {{ row.media_type === 'video' ? '播放' : '查看' }}
           </el-button>
+          <el-button
+            link
+            type="primary"
+            :disabled="row.status === 'parsing' || row.status === 'indexing'"
+            @click="handleReindex(row)"
+          >
+            重建
+          </el-button>
+          <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
 
@@ -295,14 +330,6 @@ onUnmounted(stopPolling)
   margin: 0 0 8px;
   font-size: 15px;
   color: #303133;
-}
-
-.doc-name {
-  margin-right: 8px;
-}
-
-.type-tag {
-  vertical-align: middle;
 }
 
 .drawer-header {

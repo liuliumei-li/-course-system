@@ -2,13 +2,14 @@
 
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.db.models import Document
 from app.db.session import get_db
 from app.schemas.document import DocumentOut
+from app.services import bm25_index, vector_store
 from app.services.indexing import index_document
 
 router = APIRouter()
@@ -66,6 +67,49 @@ def reindex_document(
 
     background.add_task(index_document, document.id)
     return document
+
+
+@router.delete(
+    "/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除文档（文件 + 知识块 + 向量一起清）",
+)
+def delete_document(document_id: int, db: Session = Depends(get_db)) -> Response:
+    """删除一份课件，三个存储都要动，缺一个就会留下"幽灵数据"。
+
+    顺序很重要：**先删向量，再删文件，最后删记录**。
+      - 向量和文件是"可重建/可再生"的，先删它们，失败后果可控；
+      - 记录最后删，一旦删了记录但向量还在，检索就会命中一个查不到出处的块。
+    chunks 不用手动删：documents 的外键是 ON DELETE CASCADE，
+    且 session.py 里开了 PRAGMA foreign_keys=ON，数据库会自动级联。
+    """
+    document = db.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail=f"文档 {document_id} 不存在")
+
+    course_id = document.course_id
+
+    # 1) 向量库
+    vector_store.delete_document(document_id)
+
+    # 2) 磁盘文件：原文件 + 转换出来的预览 PDF
+    for raw in (document.stored_path, document.converted_path):
+        if raw:
+            path = Path(raw)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # 文件被占用（比如正被 PDF 阅读器打开）时不要让删除整个失败
+                pass
+
+    # 3) 数据库记录（chunks 由外键级联删除）
+    db.delete(document)
+    db.commit()
+
+    # 4) BM25 是内存索引，不清掉的话已删内容还能被关键词检索命中
+    bm25_index.invalidate(course_id)
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{document_id}/file", summary="读取原始 PDF（供前端内联预览）")

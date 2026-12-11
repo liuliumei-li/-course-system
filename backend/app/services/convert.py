@@ -13,6 +13,7 @@
 """
 
 import logging
+import os
 import shutil
 import subprocess
 import threading
@@ -22,6 +23,11 @@ from pathlib import Path
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+# 最近一次失败的原始输出。上层（如 docx 解析）会把它拼进错误信息，
+# 这样 documents.error_msg 里就能直接看到 LibreOffice 到底报了什么，
+# 不必去翻控制台日志。
+last_error: str = ""
 
 settings = get_settings()
 
@@ -56,6 +62,21 @@ def _profile_url() -> str:
     profile = settings.storage_dir / ".lo_profile"
     profile.mkdir(parents=True, exist_ok=True)
     return "file:///" + profile.as_posix()
+
+
+def _child_env() -> dict[str, str]:
+    """给 soffice 子进程准备环境变量。
+
+    为什么要改 TEMP：服务进程（uvicorn）继承的 TEMP 指向系统临时目录，
+    而这台机器限制了对用户目录的写入，LibreOffice 在里面建临时文件失败后，
+    报的是 "source file could not be loaded"——极具误导性，看起来像文件坏了。
+    统一指到项目内，问题消失。
+    """
+    tmp = settings.storage_dir / ".lo_tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.update({"TMP": str(tmp), "TEMP": str(tmp), "TMPDIR": str(tmp)})
+    return env
 
 
 def to_pdf(source: str | Path) -> Path | None:
@@ -95,20 +116,25 @@ def to_pdf(source: str | Path) -> Path | None:
                     check=True,
                     timeout=180,
                     capture_output=True,  # 不吞输出的话 LibreOffice 的日志会污染控制台
+                    env=_child_env(),     # 关键：给它可写的临时目录
                 )
                 break
             except subprocess.CalledProcessError as exc:
                 # 偶发失败：上一个转换的 soffice 进程还没完全退出时，
                 # 新实例用同一个 profile 启动会失败。等 1 秒重试一次通常就好。
-                detail = (exc.stderr or b"").decode("utf-8", "ignore")[:200]
+                detail = (exc.stderr or b"").decode("utf-8", "ignore")[:300]
+                global last_error
+                last_error = detail.strip()
                 logger.warning("LibreOffice 转换失败（第 %d 次）：%s", attempt + 1, detail)
                 if attempt == 0:
                     time.sleep(1.0)
             except Exception as exc:  # noqa: BLE001 —— 转换失败不该让整个索引崩掉
+                last_error = f"{type(exc).__name__}: {exc}"
                 logger.warning("LibreOffice 调用异常：%s", exc)
                 break
 
     # 不管上面怎么结束，产物存在就算成功（重试时可能已经生成了）
-    return target if target.exists() else None
-
-    return target if target.exists() else None
+    if target.exists():
+        last_error = ""
+        return target
+    return None

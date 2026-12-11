@@ -21,3 +21,18 @@ export async function getDocument(id: number): Promise<DocumentItem> {
   const { data } = await http.get<DocumentItem>(`/documents/${id}`)
   return data
 }
+
+/**
+ * 重建索引：把文档打回 pending 重跑。
+ * 用于"后装了 LibreOffice 要补预览""改了切块参数""上次索引失败"。
+ */
+export async function reindexDocument(id: number): Promise<DocumentItem> {
+  const { data } = await http.post<DocumentItem>(`/documents/${id}/reindex`)
+  return data
+}
+
+/** 删除文档：后端会同时清掉磁盘文件、知识块和向量。 */
+export async function deleteDocument(id: number): Promise<void> {
+  // 204 没有响应体，axios 的 data 是空字符串，直接忽略即可
+  await http.delete(`/documents/${id}`)
+}

@@ -28,21 +28,19 @@ QUESTIONS = Path(__file__).resolve().parents[1] / "eval" / "questions.json"
 settings = get_settings()
 
 
-def page_of(hit: dict) -> int:
-    """取出"页"这个位置。
+def value_of(hit: dict) -> int:
+    """取出位置值：页码（page 类型）或起始秒数（time 类型）。
 
-    位置抽象之后，页码可能放在 location_value 里（新数据）或 page_no 里（老数据）。
-    视频块（time）没有页码，返回 -1，永远不会命中按页标注的题。
+    题目里的 answer_pages 统一用 "page" 字段承载"位置值"——
+    PDF/PPT/DOCX 填页码，视频填秒数。文档名不同，所以不会串。
     """
-    if hit.get("location_type") == "time":
-        return -1
     return int(hit.get("location_value") or hit.get("page_no") or 0)
 
 
 def is_hit(hit: dict, answer_pages: list[dict]) -> bool:
-    """命中的块是否落在答案页集合里：文档名和页码都要对上。"""
+    """命中的块是否落在答案位置集合里：文档名 + 位置值都要对上。"""
     return any(
-        hit["doc_name"] == a["doc"] and page_of(hit) == a["page"] for a in answer_pages
+        hit["doc_name"] == a["doc"] and value_of(hit) == a["page"] for a in answer_pages
     )
 
 
@@ -76,15 +74,25 @@ def main() -> None:
     misses: list[int] = []
     total_ms = 0.0          # 累计检索耗时（含改写），最后求平均
 
+    # 按媒介分组统计：pdf / pptx / docx / video
+    # 报告里最有价值的一页就是这个分组表——它能说明"哪种媒介的检索更难"
+    media_stats: dict[str, dict] = {}
+
+    def stat_of(media: str) -> dict:
+        return media_stats.setdefault(
+            media, {"answered": 0, "hit1": 0, "hit3": 0, "hit5": 0}
+        )
+
     print(
         f"模式: {effective_mode}   改写: {'开' if effective_rewrite else '关'}   "
         f"top_k: {top_k}   rrf_k: {settings.rrf_k}   "
         f"权重: 向量 {settings.rrf_vector_weight} / BM25 {settings.rrf_bm25_weight}"
     )
-    print(f"{'id':>3}  {'类型':<8} {'排位':<6} {'top1 来源':<14} {'耗时':>7} 结果")
-    print("-" * 66)
+    print(f"{'id':>3}  {'类型':<8} {'媒介':<6} {'排位':<6} {'top1 来源':<14} {'耗时':>7} 结果")
+    print("-" * 74)
 
     for q in questions:
+        media = q.get("media", "pdf")
         started = time.perf_counter()
         hits = retrieve(
             q["question"],
@@ -103,7 +111,7 @@ def main() -> None:
             ok = best < settings.min_relevance_score
             refuse_ok += int(ok)
             print(
-                f"{q['id']:>3}  {q['type']:<8} {'-':<6} "
+                f"{q['id']:>3}  {q['type']:<8} {'-':<6} {'-':<6} "
                 f"{('最高分 %.3f' % best):<14} {elapsed_ms:>6.0f}ms "
                 f"{'OK' if ok else 'FAIL'}"
             )
@@ -111,6 +119,9 @@ def main() -> None:
 
         # ---- 正常题：看命中排位 ----
         answered += 1
+        stats = stat_of(media)
+        stats["answered"] += 1
+
         rank = next(
             (i + 1 for i, h in enumerate(hits) if is_hit(h, q["answer_pages"])),
             None,
@@ -118,6 +129,7 @@ def main() -> None:
         for k in recall_hits:
             if rank is not None and rank <= k:
                 recall_hits[k] += 1
+                stats[f"hit{k}"] += 1
         if rank:
             rr_sum += 1.0 / rank
         else:
@@ -125,12 +137,12 @@ def main() -> None:
 
         source = hits[0]["doc_name"][:6] if hits else "-"
         print(
-            f"{q['id']:>3}  {q['type']:<8} {str(rank or '未中'):<6} "
+            f"{q['id']:>3}  {q['type']:<8} {media:<6} {str(rank or '未中'):<6} "
             f"{source:<14} {elapsed_ms:>6.0f}ms {'OK' if rank else 'MISS'}"
         )
 
     # ---- 汇总 ----
-    print("-" * 66)
+    print("-" * 74)
     print(f"题目 {len(questions)} 道：{dict(Counter(q['type'] for q in questions))}")
     if answered:
         for k, v in recall_hits.items():
@@ -142,6 +154,21 @@ def main() -> None:
     print(f"平均检索耗时: {total_ms / len(questions):.0f} ms")
     if misses:
         print(f"未命中题号: {misses}")
+
+    # ---- 按媒介分组 ----
+    if media_stats:
+        print()
+        print(f"{'媒介':<8} {'题数':>4} {'R@1':>7} {'R@3':>7} {'R@5':>7}")
+        print("-" * 40)
+        for media, s in sorted(media_stats.items()):
+            total = s["answered"]
+            if not total:
+                continue
+            print(
+                f"{media:<8} {total:>4} "
+                f"{s['hit1'] / total:>6.0%} {s['hit3'] / total:>6.0%} "
+                f"{s['hit5'] / total:>6.0%}"
+            )
 
 
 if __name__ == "__main__":

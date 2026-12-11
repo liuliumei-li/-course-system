@@ -32,6 +32,8 @@ def parse_docx(path: str | Path) -> list[TextPage]:
 
     pdf = convert.to_pdf(path)
     if pdf is None:
-        raise DocxNeedsLibreOffice("DOCX 转 PDF 失败，请检查文件是否损坏或 LibreOffice 是否可用")
+        # 把 LibreOffice 的真实报错带出来，否则用户只看到"转换失败"四个字
+        detail = convert.last_error or "（LibreOffice 没有输出错误信息）"
+        raise DocxNeedsLibreOffice(f"DOCX 转 PDF 失败：{detail[:200]}")
 
     return parse_pdf(pdf)

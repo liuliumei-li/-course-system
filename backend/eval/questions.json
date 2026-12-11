@@ -190,5 +190,72 @@
     "question": "今天杭州的天气怎么样",
     "answer_pages": [],
     "type": "refuse"
+  },
+  {
+    "id": 26,
+    "course_id": 1,
+    "question": "需求获取有哪些常用方法",
+    "answer_pages": [{ "doc": "第4章-需求工程", "page": 2 }],
+    "type": "concept",
+    "media": "pptx"
+  },
+  {
+    "id": 27,
+    "course_id": 1,
+    "question": "软件需求规格说明书至少要包含哪些内容",
+    "answer_pages": [{ "doc": "第4章-需求工程", "page": 4 }],
+    "type": "detail",
+    "media": "pptx"
+  },
+  {
+    "id": 28,
+    "course_id": 1,
+    "question": "需求验证有哪些手段",
+    "answer_pages": [{ "doc": "第4章-需求工程", "page": 5 }],
+    "type": "concept",
+    "media": "pptx"
+  },
+  {
+    "id": 29,
+    "course_id": 1,
+    "question": "黑盒测试和白盒测试有什么区别",
+    "answer_pages": [{ "doc": "第5章-软件测试", "page": 1 }],
+    "type": "concept",
+    "media": "docx"
+  },
+  {
+    "id": 30,
+    "course_id": 1,
+    "question": "回归测试是做什么的",
+    "answer_pages": [{ "doc": "第5章-软件测试", "page": 1 }],
+    "type": "detail",
+    "media": "docx"
+  },
+  {
+    "id": 31,
+    "course_id": 1,
+    "question": "用例图由哪几个元素组成",
+    "answer_pages": [{ "doc": "第4章-UML用例图", "page": 0 }],
+    "type": "concept",
+    "media": "video"
+  },
+  {
+    "id": 32,
+    "course_id": 1,
+    "question": "参与者怎么表示，放在系统内还是系统外",
+    "answer_pages": [{ "doc": "第4章-UML用例图", "page": 45 }],
+    "type": "detail",
+    "media": "video"
+  },
+  {
+    "id": 33,
+    "course_id": 1,
+    "question": "用例之间有哪几种关系",
+    "answer_pages": [
+      { "doc": "第4章-UML用例图", "page": 261 },
+      { "doc": "第4章-UML用例图", "page": 316 }
+    ],
+    "type": "cross",
+    "media": "video"
   }
 ]
