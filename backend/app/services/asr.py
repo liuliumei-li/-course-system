@@ -45,6 +45,14 @@ settings = get_settings()
 _model: WhisperModel | None = None
 _model_lock = threading.Lock()
 
+# 转写全局串行。
+#
+# 为什么必须加：WhisperModel 一次推理会吃几百 MB 内存 + 全核 CPU。
+# 两个视频同时索引时，如果没有这把锁，会同时起两个推理，
+# 内存翻倍、CPU 互相抢，机器直接卡死（转写本身也不会因此变快）。
+# 队列化的代价是"第二个视频等第一个转完"，这在课件场景完全可接受。
+_TRANSCRIBE_LOCK = threading.Lock()
+
 # 给模型的"上下文提示"：带上课程高频术语，能明显降低专有名词的错字率
 # （比如把"用例图"识别成"用力图"）。
 INITIAL_PROMPT = (
@@ -115,20 +123,24 @@ def transcribe(path: str | Path, language: str = "zh") -> list[Segment]:
     if not path.exists():
         raise FileNotFoundError(f"找不到文件：{path}")
 
-    model = _get_model()
-    raw_segments, _info = model.transcribe(
-        str(path),
-        language=language,
-        vad_filter=True,
-        initial_prompt=INITIAL_PROMPT,
-        beam_size=1,
-    )
-
     segments: list[Segment] = []
-    for item in raw_segments:  # 生成器，遍历时才开始真正解码
-        text = _fix_terms(item.text.strip())
-        if text:
-            segments.append(Segment(start=float(item.start), end=float(item.end), text=text))
+    # 整段（含模型懒加载与解码）都在锁内：raw_segments 是生成器，
+    # 真正的解码发生在遍历它的时候，所以遍历也必须留在锁里。
+    with _TRANSCRIBE_LOCK:
+        model = _get_model()
+        raw_segments, _info = model.transcribe(
+            str(path),
+            language=language,
+            vad_filter=True,
+            initial_prompt=INITIAL_PROMPT,
+            beam_size=1,
+        )
+        for item in raw_segments:
+            text = _fix_terms(item.text.strip())
+            if text:
+                segments.append(
+                    Segment(start=float(item.start), end=float(item.end), text=text)
+                )
     return segments
 
 

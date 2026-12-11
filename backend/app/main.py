@@ -5,6 +5,7 @@
 """
 
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,13 +13,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.db.session import init_db
+from app.services.indexing import recover_interrupted
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    init_db()  # M0：建表 + 建目录；M1 改为 Alembic 迁移
+    init_db()
+    # 索引是进程内线程，重启即丢失；把上次残留的中间态标成 failed，
+    # 否则前端会一直显示"解析中"，用户没有任何办法处理
+    recovered = recover_interrupted()
+    if recovered:
+        logger.warning("清理了 %d 条被中断的索引任务（状态已置为 failed）", recovered)
     yield
 
 

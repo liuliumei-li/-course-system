@@ -41,7 +41,7 @@ def _load_pages(document: Document):
     """按媒介类型选解析器，产出统一的 TextPage 列表。
 
     约定：所有解析器都返回 [(page_no, text)]，page_no 从 1 开始。
-    视频是个例外（按时间窗切），到 Day 3 再接。
+    视频不在这里处理（它按时间窗切块，在 index_document 里单独分支）。
     """
     media_type = document.media_type or "pdf"
     if media_type == "pptx":
@@ -49,6 +49,36 @@ def _load_pages(document: Document):
     if media_type == "docx":
         return parse_docx(document.stored_path)
     return parse_pdf(document.stored_path)
+
+
+# 属于"后台正在干活"的中间态。进程重启后，这些状态不可能还在真跑着
+INTERRUPTED_STATUS = ("pending", "parsing", "indexing")
+
+INTERRUPTED_MESSAGE = "索引被中断（服务重启或代码热更新），请删除该课件后重新上传"
+
+
+def recover_interrupted() -> int:
+    """启动时清理"僵尸"文档，返回处理条数。
+
+    为什么必须有：索引跑在 BackgroundTasks 的线程里，不是持久化队列。
+    uvicorn 一旦重启（改代码触发 --reload 也算），线程直接消失，
+    数据库里的状态却永远停在 parsing/indexing——界面上就会看到
+    一个永远转圈的"解析中"，用户不知道怎么处理，只能删了重传。
+
+    这是一个朴素但有效的补偿：**假设进程刚起来时没有任何任务在跑**，
+    所有中间态都是上次留下的残骸，统一标成 failed 并给出可操作提示。
+    """
+    session = SessionLocal()
+    try:
+        docs = session.query(Document).filter(Document.status.in_(INTERRUPTED_STATUS)).all()
+        for doc in docs:
+            doc.status = "failed"
+            doc.error_msg = INTERRUPTED_MESSAGE
+        if docs:
+            session.commit()
+        return len(docs)
+    finally:
+        session.close()
 
 
 def _fail(session, document_id: int, exc: Exception) -> None:

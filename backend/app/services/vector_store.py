@@ -23,6 +23,13 @@ META_PATH = settings.storage_dir / "vectors_meta.json"
 
 _lock = threading.Lock()
 
+# 进程内缓存。(向量矩阵, 元数据列表)，None 表示还没加载过。
+#
+# 为什么需要：原来每次 query 都要 np.load 解压 npz + 读 JSON，
+# 相当于**每次提问都做一次磁盘 I/O**。百级 chunk 时只是慢几毫秒，
+# 但这个结构是 O(数据量) 的，数据一多会先崩在这里而不是向量计算。
+_cache: tuple[np.ndarray, list[dict[str, Any]]] | None = None
+
 
 def _empty() -> np.ndarray:
     return np.zeros((0, settings.embedding_dim), dtype=np.float32)
@@ -45,14 +52,35 @@ def _load() -> tuple[np.ndarray, list[dict[str, Any]]]:
     return vectors, meta
 
 
+def _load_cached() -> tuple[np.ndarray, list[dict[str, Any]]]:
+    """读缓存，没有才真正读盘。所有读路径都走这里。"""
+    global _cache
+    if _cache is None:
+        _cache = _load()
+    return _cache
+
+
 def _save(vectors: np.ndarray, meta: list[dict[str, Any]]) -> None:
+    global _cache
     VECTORS_PATH.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(VECTORS_PATH, vectors=vectors)
     META_PATH.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    # 写完立刻更新缓存，下次查询直接命中，不用再读盘
+    _cache = (vectors.astype(np.float32), meta)
+
+
+def reload() -> None:
+    """强制丢弃缓存、下次读盘。
+
+    只有在**进程外**改动了向量文件（比如手工跑迁移脚本）后才需要调用；
+    正常的增删都经过 _save，缓存会自动更新。
+    """
+    global _cache
+    _cache = None
 
 
 def count() -> int:
-    vectors, _ = _load()
+    vectors, _ = _load_cached()
     return int(vectors.shape[0])
 
 
@@ -67,7 +95,7 @@ def upsert_chunks(document_id: int, items: list[dict[str, Any]]) -> None:
         )
 
     with _lock:
-        vectors, meta = _load()
+        vectors, meta = _load_cached()
         keep = [i for i, m in enumerate(meta) if m.get("document_id") != int(document_id)]
         base = vectors[keep] if len(keep) else _empty()
         merged_vectors = np.vstack([base, _normalize(new_vectors)])
@@ -90,7 +118,7 @@ def upsert_chunks(document_id: int, items: list[dict[str, Any]]) -> None:
 
 def delete_document(document_id: int) -> int:
     with _lock:
-        vectors, meta = _load()
+        vectors, meta = _load_cached()
         keep = [i for i, m in enumerate(meta) if m.get("document_id") != int(document_id)]
         removed = len(meta) - len(keep)
         if removed:
@@ -101,7 +129,7 @@ def delete_document(document_id: int) -> int:
 def query(
     query_embedding: list[float], course_id: int, top_k: int = 5
 ) -> list[dict[str, Any]]:
-    vectors, meta = _load()
+    vectors, meta = _load_cached()
     if not meta:
         return []
 
