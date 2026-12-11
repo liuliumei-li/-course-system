@@ -9,11 +9,10 @@
 """
 
 from datetime import datetime
-
+from app.services import bm25_index, vector_store
 from app.core.config import get_settings
 from app.db.models import Chunk, Document
 from app.db.session import SessionLocal
-from app.services import vector_store
 from app.services.chunking import chunk_document
 from app.services.embedding import embed_in_batches
 from app.services.parsing.pdf import parse_pdf
@@ -101,6 +100,8 @@ def index_document(document_id: int) -> None:
         document.indexed_at = datetime.now()
         document.error_msg = ""
         session.commit()
+        # 新增块之后必须让 BM25 重建，否则新资料搜不到
+        bm25_index.invalidate(document.course_id)
 
     except Exception as exc:  # noqa: BLE001 —— 后台任务必须吞掉所有异常
         _fail(session, document_id, exc)

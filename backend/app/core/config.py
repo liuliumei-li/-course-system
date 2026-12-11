@@ -55,6 +55,18 @@ class Settings(BaseSettings):
     context_top_k: int = 5
     min_relevance_score: float = 0.35
 
+    # ---- 检索模式 ----
+    # vector：只用向量；hybrid：向量 + BM25 混合（推荐）
+    retrieval_mode: str = "hybrid"
+    # 每一路各取多少个候选交给 RRF 融合，最后再截到 top_k
+    hybrid_candidates: int = 20
+    # RRF 的经验常数：越大，名次之间的差距越平缓
+    rrf_k: int = 60
+    # 两路在融合时的权重。中文课件页短、常用词多，BM25 噪声大，
+    # 所以给它降权到 0.1；这个值由 scripts/tune_rrf.py 在本套课件上扫出来的
+    rrf_vector_weight: float = 1.0
+    rrf_bm25_weight: float = 0.1
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

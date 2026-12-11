@@ -25,6 +25,14 @@ REFUSAL_TEXT = "资料中未涉及相关内容。建议换个问法，或确认�
 # 再多会明显增加 token 成本，而追问通常只需要上一两轮
 HISTORY_TURNS = 6
 
+def _best_score(hits: list[dict[str, Any]]) -> float:
+    """取所有命中里最高的余弦相似度。
+
+    混合检索之后不能再用 hits[0]["score"]：
+    排序依据变成了 RRF，第一名可能是个 BM25 命中的块（余弦分是 0.0），
+    拿它做阈值判断会导致"永远拒答"。
+    """
+    return max((float(h["score"]) for h in hits), default=0.0)
 
 def _source_dict(hit: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -76,8 +84,7 @@ def ask(payload: AskRequest, db: Session = Depends(get_db)) -> AskResponse:
     history = _load_history(db, conversation.id)   # 先取历史，再存本次问题
 
     hits = retrieve(payload.query, payload.course_id, settings.context_top_k)
-    best_score = hits[0]["score"] if hits else 0.0
-    refused = (not hits) or best_score < settings.min_relevance_score
+    refused = (not hits) or _best_score(hits) < settings.min_relevance_score
 
     if refused:
         answer_text = REFUSAL_TEXT
@@ -123,8 +130,7 @@ def ask_stream(payload: AskRequest, db: Session = Depends(get_db)) -> StreamingR
     history = _load_history(db, conversation.id)
 
     hits = retrieve(payload.query, payload.course_id, settings.context_top_k)
-    best_score = hits[0]["score"] if hits else 0.0
-    refused = (not hits) or best_score < settings.min_relevance_score
+    refused = (not hits) or _best_score(hits) < settings.min_relevance_score
 
     used_hits = [] if refused else hits
     sources = [_source_dict(h) for h in used_hits]

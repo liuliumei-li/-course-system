@@ -1,7 +1,11 @@
 """检索评测：算 Recall@1 / @3 / @5、MRR 与拒答正确率。
 
 用法（backend 目录）：
-    python scripts/eval_retrieval.py [top_k]
+    python scripts/eval_retrieval.py [top_k] [vector|hybrid]
+
+例：
+    python scripts/eval_retrieval.py 5 vector    # 纯向量基线
+    python scripts/eval_retrieval.py 5 hybrid    # 混合检索
 
 题目在 backend/eval/questions.json。改题直接改那个文件，不用动脚本。
 """
@@ -30,6 +34,10 @@ def is_hit(hit: dict, answer_pages: list[dict]) -> bool:
 
 def main() -> None:
     top_k = int(sys.argv[1]) if len(sys.argv) > 1 else 5
+    # 不传就跟随配置（默认 hybrid），传了强制覆盖
+    mode = sys.argv[2] if len(sys.argv) > 2 else None
+    effective_mode = mode or settings.retrieval_mode
+
     questions = json.loads(QUESTIONS.read_text(encoding="utf-8"))
 
     recall_hits = {1: 0, 3: 0, 5: 0}
@@ -39,21 +47,23 @@ def main() -> None:
     refuse_total = 0
     misses: list[int] = []
 
-    print(f"{'id':>3}  {'类型':<8} {'排位':<6} {'top1 来源':<16} 结果")
-    print("-" * 60)
+    print(f"检索模式: {effective_mode}    top_k: {top_k}")
+    print(f"{'id':>3}  {'类型':<8} {'排位':<6} {'top1 来源':<14} 结果")
+    print("-" * 58)
 
     for q in questions:
-        hits = retrieve(q["question"], q["course_id"], top_k)
+        hits = retrieve(q["question"], q["course_id"], top_k, mode=mode)
 
-        # ---- 该拒答的题：只看最高分是否低于阈值 ----
+        # ---- 该拒答的题：只看最高余弦是否低于阈值 ----
         if q["type"] == "refuse":
             refuse_total += 1
-            best = hits[0]["score"] if hits else 0.0
+            # 混合模式下第一名可能是 BM25 命中（score=0），所以取全局最大
+            best = max((float(h["score"]) for h in hits), default=0.0)
             ok = best < settings.min_relevance_score
             refuse_ok += int(ok)
             print(
                 f"{q['id']:>3}  {q['type']:<8} {'-':<6} "
-                f"{('最高分 %.3f' % best):<16} {'OK' if ok else 'FAIL'}"
+                f"{('最高分 %.3f' % best):<14} {'OK' if ok else 'FAIL'}"
             )
             continue
 
@@ -74,11 +84,11 @@ def main() -> None:
         source = hits[0]["doc_name"][:6] if hits else "-"
         print(
             f"{q['id']:>3}  {q['type']:<8} {str(rank or '未中'):<6} "
-            f"{source:<16} {'OK' if rank else 'MISS'}"
+            f"{source:<14} {'OK' if rank else 'MISS'}"
         )
 
     # ---- 汇总 ----
-    print("-" * 60)
+    print("-" * 58)
     print(f"题目 {len(questions)} 道：{dict(Counter(q['type'] for q in questions))}")
     if answered:
         for k, v in recall_hits.items():
