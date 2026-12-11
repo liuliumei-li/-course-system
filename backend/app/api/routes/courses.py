@@ -46,6 +46,15 @@ def list_courses(db: Session = Depends(get_db)) -> list[Course]:
     return list(db.scalars(select(Course).order_by(Course.id)))
 
 
+@router.get("/{course_id}", response_model=CourseOut, summary="课程详情")
+def get_course(course_id: int, db: Session = Depends(get_db)) -> Course:
+    """资料页需要显示课程名，不想为此把整个列表拉一遍。"""
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail=f"课程 {course_id} 不存在")
+    return course
+
+
 @router.post(
     "/{course_id}/documents",
     response_model=DocumentOut,

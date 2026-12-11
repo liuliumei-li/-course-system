@@ -170,7 +170,12 @@ def ask_stream(payload: AskRequest, db: Session = Depends(get_db)) -> StreamingR
         # 3) 收尾事件带上 message_id，前端之后可以用它点赞/点踩
         yield _sse(
             "done",
-            {"message_id": message_id, "latency_ms": latency_ms, "refused": refused},
+            {
+                "message_id": message_id,
+                "conversation_id": conversation_id,  # ← 新增
+                "latency_ms": latency_ms,
+                "refused": refused,
+            },
         )
 
     return StreamingResponse(

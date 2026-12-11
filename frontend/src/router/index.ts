@@ -4,24 +4,33 @@ const router = createRouter({
   /**
    * createWebHistory：地址是真实的 /courses，不是 /#/courses。
    * 好处是 URL 干净可分享；代价是生产部署时服务器要把未匹配路径回退到 index.html。
-   * 开发期 vite 已处理，不用管。
    */
   history: createWebHistory(),
   routes: [
-    // 根路径没有独立页面，重定向到课程页，用户少点一次
+    // 根路径重定向到课程页
     { path: '/', redirect: '/courses' },
+
     {
       path: '/courses',
       name: 'courses',
-      /**
-       * () => import(...) 是懒加载：首屏只下载当前页代码。
-       * 现在两个页面看不出差别，但 M4-3 的对话页会引入 markdown 渲染等大依赖，
-       * 懒加载那时才显价值。
-       */
+      // 懒加载：访问到才下载该页代码
       component: () => import('@/views/CoursesView.vue'),
     },
+
     {
-      // 保留 M0 的环境自检页，排查"后端连不上"时很好用
+      // 注意是 courses（复数），与上面 /courses 保持同一资源前缀
+      // :id 是动态段，资料页用 route.params.id 取出来
+      path: '/courses/:id',
+      name: 'documents',
+      component: () => import('@/views/DocumentsView.vue'),
+    },
+    {
+      path: '/courses/:id/chat',
+      name: 'chat',
+      component: () => import('@/views/ChatView.vue'),
+    },
+    {
+      // M0 的环境自检页，排查"后端连不上"时有用
       path: '/status',
       name: 'status',
       component: () => import('@/views/HomeView.vue'),
