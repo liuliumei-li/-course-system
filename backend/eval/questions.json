@@ -252,8 +252,9 @@
     "course_id": 1,
     "question": "用例之间有哪几种关系",
     "answer_pages": [
-      { "doc": "第4章-UML用例图", "page": 261 },
-      { "doc": "第4章-UML用例图", "page": 316 }
+      { "doc": "第4章-UML用例图", "page": 247 },
+      { "doc": "第4章-UML用例图", "page": 297 },
+      { "doc": "第4章-UML用例图", "page": 342 }
     ],
     "type": "cross",
     "media": "video"

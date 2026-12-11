@@ -81,8 +81,9 @@ def index_document(document_id: int) -> None:
             document.converted_path = str(pdf) if pdf else ""
 
         if media_type == "video":
-            # 视频没有"页"，走时间窗切块
-            segments = asr.transcribe(document.stored_path)
+            # 视频没有"页"，走时间窗切块。
+            # 用 transcribe_cached：转写是最贵的一步，缓存后重建索引只要几秒。
+            segments = asr.transcribe_cached(document.stored_path)
             if not segments:
                 raise ValueError("视频里没有识别出任何语音内容，可能是纯音乐或无人声")
             chunks = chunk_time_segments(

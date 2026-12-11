@@ -14,6 +14,8 @@
   - Whisper 对中文同音词容易错，加一张小术语表做纠正
 """
 
+import hashlib
+import json
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,4 +129,65 @@ def transcribe(path: str | Path, language: str = "zh") -> list[Segment]:
         text = _fix_terms(item.text.strip())
         if text:
             segments.append(Segment(start=float(item.start), end=float(item.end), text=text))
+    return segments
+
+
+def cache_key() -> str:
+    """转写结果的"配方指纹"。
+
+    只要其中之一变了，旧缓存就必须作废：
+      - 模型换了（small → medium，结果不同）
+      - 术语表改了（上次加了"用力→用例"，旧缓存里的错字还在）
+    源文件变化用 mtime 判断，不放进这里。
+    """
+    payload = json.dumps(
+        {"model": settings.asr_model, "lang": "zh", "fixes": TERM_FIXES},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def _cache_file(media: Path) -> Path:
+    """缓存文件放在源视频旁边：{uuid}.transcript.json。
+
+    用文件名而不是 document_id 做键：源文件被删时缓存跟着走，
+    不会在数据库里留下悬空引用。
+    """
+    return media.with_suffix(".transcript.json")
+
+
+def transcribe_cached(path: str | Path, force: bool = False) -> list[Segment]:
+    """带缓存的转写。
+
+    为什么必须有缓存：视频转写是整条链路里最贵的一步（6 分钟视频约 5 分钟 CPU）。
+    没有缓存时，点一次"重建索引"就要重跑一遍——而重建的常见原因
+    （改了切块参数、装了 LibreOffice）根本不影响转写结果。
+    """
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"找不到文件：{path}")
+
+    cache = _cache_file(path)
+    key = cache_key()
+
+    if not force and cache.exists() and cache.stat().st_mtime >= path.stat().st_mtime:
+        try:
+            data = json.loads(cache.read_text(encoding="utf-8"))
+            if data.get("key") == key:
+                return [Segment(**item) for item in data["segments"]]
+        except Exception:  # noqa: BLE001 —— 缓存坏了就当没有，重新转
+            pass
+
+    segments = transcribe(path)
+    try:
+        cache.write_text(
+            json.dumps(
+                {"key": key, "segments": [s.__dict__ for s in segments]},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass  # 写缓存失败不影响本次结果
     return segments

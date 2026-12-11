@@ -11,7 +11,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 
 import { getCourse, listDocuments } from '@/api/course'
-import { deleteDocument, reindexDocument, uploadDocument } from '@/api/document'
+import { deleteDocument, uploadDocument } from '@/api/document'
 import type { Course, DocumentItem, DocumentStatus } from '@/api/types'
 import VideoPlayer from '@/components/VideoPlayer.vue'
 import { formatSeconds } from '@/utils/location'
@@ -139,16 +139,16 @@ async function handleUpload(options: UploadRequestOptions) {
   }
 }
 
-/** 重建索引：用于补转换产物、改了切块参数、或上次失败重试 */
-async function handleReindex(doc: DocumentItem) {
-  try {
-    await reindexDocument(doc.id)
-    ElMessage.success(`已提交重建：${doc.filename}`)
-    await loadDocs()
-    startPolling()
-  } catch (e) {
-    ElMessage.error((e as Error).message)
-  }
+/** 卡片左上角的类型徽标：不引图标库，直接用短文字 + 配色区分 */
+const TYPE_LABEL: Record<string, string> = {
+  pdf: 'PDF',
+  pptx: 'PPT',
+  docx: 'DOC',
+  video: 'MP4',
+}
+
+function typeLabel(doc: DocumentItem): string {
+  return TYPE_LABEL[doc.media_type ?? 'pdf'] ?? 'FILE'
 }
 
 /** 删除：二次确认，因为它会同时删掉文件、知识块和向量 */
@@ -206,7 +206,7 @@ onUnmounted(stopPolling)
       :show-file-list="false"
       :before-upload="beforeUpload"
       :http-request="handleUpload"
-      accept=".pdf,.pptx,.docx"
+      accept=".pdf,.pptx,.docx,.mp4,.webm,.mov"
     >
       <div class="uploader-inner" v-loading="uploading">
         <p class="uploader-title">把课件拖到这里，或点击选择文件</p>
@@ -216,62 +216,49 @@ onUnmounted(stopPolling)
       </div>
     </el-upload>
 
-    <el-table :data="docs" v-loading="loading" stripe style="width: 100%; margin-top: 16px">
-      <el-table-column prop="filename" label="文件名" min-width="240" show-overflow-tooltip />
-
-      <el-table-column label="状态" width="120">
-        <template #default="{ row }">
-          <el-tag :type="STATUS_META[row.status as DocumentStatus].type" size="small">
-            {{ STATUS_META[row.status as DocumentStatus].text }}
-          </el-tag>
-        </template>
-      </el-table-column>
-
-      <!-- 视频显示时长，其余显示页数 -->
-      <el-table-column label="页数 / 时长" width="110">
-        <template #default="{ row }">
-          <span v-if="row.media_type === 'video'">
-            {{ formatSeconds(row.duration_sec ?? 0) }}
+    <!-- 课件库：卡片而不是表格。
+         表格在"列多 + 内容长"时会被横向挤压（错误信息那列就被挤出去了），
+         卡片可以自然换行，也更容易放类型图标和操作。 -->
+    <div v-loading="loading" class="doc-grid">
+      <article v-for="doc in docs" :key="doc.id" class="doc-card">
+        <header class="card-head">
+          <span class="type-badge" :class="`type-${doc.media_type ?? 'pdf'}`">
+            {{ typeLabel(doc) }}
           </span>
-          <span v-else>{{ row.page_count }}</span>
-        </template>
-      </el-table-column>
+          <el-tag :type="STATUS_META[doc.status as DocumentStatus].type" size="small">
+            {{ STATUS_META[doc.status as DocumentStatus].text }}
+          </el-tag>
+        </header>
 
-      <el-table-column prop="chunk_count" label="知识块" width="90" />
+        <h3 class="doc-title" :title="doc.filename">{{ doc.filename }}</h3>
 
-      <el-table-column label="操作" width="190">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="openPreview(row)">
-            {{ row.media_type === 'video' ? '播放' : '查看' }}
+        <p class="doc-meta">
+          <span v-if="doc.media_type === 'video'">
+            时长 {{ formatSeconds(doc.duration_sec ?? 0) }}
+          </span>
+          <span v-else>{{ doc.page_count }} 页</span>
+          <span class="dot">·</span>
+          <span>{{ doc.chunk_count }} 个知识块</span>
+        </p>
+
+        <p class="doc-time">{{ new Date(doc.created_at).toLocaleString() }}</p>
+
+        <!-- failed 时把原因显示出来，否则用户只能干瞪眼 -->
+        <p v-if="doc.error_msg" class="doc-error">{{ doc.error_msg }}</p>
+
+        <footer class="card-actions">
+          <el-button link type="primary" @click="openPreview(doc)">
+            {{ doc.media_type === 'video' ? '播放' : '查看' }}
           </el-button>
-          <el-button
-            link
-            type="primary"
-            :disabled="row.status === 'parsing' || row.status === 'indexing'"
-            @click="handleReindex(row)"
-          >
-            重建
-          </el-button>
-          <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
-        </template>
-      </el-table-column>
+          <el-button link type="danger" @click="handleDelete(doc)">删除</el-button>
+        </footer>
+      </article>
+    </div>
 
-      <el-table-column label="上传时间" width="180">
-        <template #default="{ row }">
-          {{ new Date(row.created_at).toLocaleString() }}
-        </template>
-      </el-table-column>
-
-      <!-- failed 时把原因显示出来，否则用户只能干瞪眼 -->
-      <el-table-column label="错误信息" min-width="200">
-        <template #default="{ row }">
-          <span v-if="row.error_msg" class="err">{{ row.error_msg }}</span>
-          <span v-else class="muted">—</span>
-        </template>
-      </el-table-column>
-    </el-table>
-
-    <el-empty v-if="!loading && docs.length === 0" description="还没有资料，上传一个 PDF 试试" />
+    <el-empty
+      v-if="!loading && docs.length === 0"
+      description="还没有资料，把 PDF / PPTX / DOCX / MP4 拖到上面试试"
+    />
 
     <!-- 课件预览：视频用播放器，其余用浏览器内置 PDF 查看器 -->
     <el-drawer v-model="previewVisible" direction="rtl" size="60%" destroy-on-close>
@@ -365,12 +352,115 @@ onUnmounted(stopPolling)
   color: #909399;
 }
 
-.err {
-  color: var(--el-color-danger);
-  font-size: 12px;
+/* ---- 课件卡片 ---- */
+
+.doc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+  min-height: 80px;
 }
 
-.muted {
-  color: #c0c4cc;
+.doc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 8px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-r);
+  background: var(--app-surface);
+  box-shadow: var(--app-shadow);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.doc-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--app-shadow-lg);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 类型徽标：用文字而不是图标，省掉一套图标资源，也便于一眼分辨 */
+.type-badge {
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #fff;
+}
+
+.type-pdf {
+  background: #e5484d;
+}
+
+.type-pptx {
+  background: #d97706;
+}
+
+.type-docx {
+  background: #2563eb;
+}
+
+.type-video {
+  background: #7c3aed;
+}
+
+.doc-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  /* 文件名可能很长：最多两行，超出省略 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+
+.doc-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--app-text-2);
+}
+
+.dot {
+  margin: 0 6px;
+  color: var(--app-text-3);
+}
+
+.doc-time {
+  margin: 0;
+  font-size: 11px;
+  color: var(--app-text-3);
+}
+
+.doc-error {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  word-break: break-all;
+}
+
+.card-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--app-border);
 }
 </style>
