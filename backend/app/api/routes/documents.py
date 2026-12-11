@@ -1,14 +1,15 @@
-"""文档接口：索引状态查询、原始 PDF 读取。"""
+"""文档接口：索引状态查询、原始文件读取、重建索引。"""
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.db.models import Document
 from app.db.session import get_db
 from app.schemas.document import DocumentOut
+from app.services.indexing import index_document
 
 router = APIRouter()
 
@@ -26,28 +27,82 @@ def get_document(document_id: int, db: Session = Depends(get_db)) -> Document:
     return document
 
 
+@router.post(
+    "/{document_id}/reindex",
+    response_model=DocumentOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="重建索引（改了切块参数、或新装了 LibreOffice 之后用）",
+)
+def reindex_document(
+    document_id: int, background: BackgroundTasks, db: Session = Depends(get_db)
+) -> Document:
+    """把文档打回 pending 并重新跑一遍索引。
+
+    典型用途：
+      - 后装了 LibreOffice，之前索引的 PPT/DOCX 需要重新转换出预览 PDF
+      - 调整了 chunk_size / chunk_overlap
+      - 之前索引失败，修好原因后重试
+    """
+    document = db.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail=f"文档 {document_id} 不存在")
+
+    # 清掉上次的错误信息，否则前端会一直显示旧的失败原因
+    document.status = "pending"
+    document.error_msg = ""
+    db.commit()
+    db.refresh(document)
+
+    background.add_task(index_document, document.id)
+    return document
+
+
 @router.get("/{document_id}/file", summary="读取原始 PDF（供前端内联预览）")
 def get_document_file(document_id: int, db: Session = Depends(get_db)) -> FileResponse:
-    """把上传的原始 PDF 原样返回。
+    """返回可在浏览器里直接预览的文件。
+
+    三种情况：
+      1. PPT/DOCX 且转换成功 → 返回转出来的 PDF（浏览器能直接渲染）
+      2. 原始 PDF            → 原样返回
+      3. PPT/DOCX 但没装 LibreOffice → 415 + 可读提示，而不是返回一个打不开的文件
 
     前端用 <iframe src=".../file#page=12"> 打开，
     浏览器的内置 PDF 查看器会自动跳到第 12 页——
     这样不必引入 pdf.js，也不用自己画 canvas。
 
     inline 而不是 attachment：让浏览器直接渲染而不是弹下载框。
-    中文字节要正确出现在文件名里，所以用 filename* 的 RFC 5987 写法。
     """
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail=f"文档 {document_id} 不存在")
 
-    path = Path(document.stored_path)
-    if not path.exists():
-        raise HTTPException(status_code=410, detail=f"文件已丢失：{document.filename}")
+    media_type = document.media_type or "pdf"
+    converted = Path(document.converted_path) if document.converted_path else None
 
-    return FileResponse(
-        path,
-        media_type="application/pdf",
-        filename=document.filename,
-        content_disposition_type="inline",
+    if converted is not None and converted.exists():
+        # 有转换产物就优先用它：PPT/DOCX 也能像 PDF 一样翻页
+        return FileResponse(
+            converted,
+            media_type="application/pdf",
+            filename=f"{Path(document.filename).stem}.pdf",
+            content_disposition_type="inline",
+        )
+
+    if media_type == "pdf":
+        path = Path(document.stored_path)
+        if not path.exists():
+            raise HTTPException(status_code=410, detail=f"文件已丢失：{document.filename}")
+        return FileResponse(
+            path,
+            media_type="application/pdf",
+            filename=document.filename,
+            content_disposition_type="inline",
+        )
+
+    raise HTTPException(
+        status_code=415,
+        detail=(
+            f"{media_type.upper()} 需要先用 LibreOffice 转成 PDF 才能在线预览，"
+            "请安装后对该文档点「重建索引」"
+        ),
     )

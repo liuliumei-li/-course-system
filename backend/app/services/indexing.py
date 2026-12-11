@@ -13,15 +13,32 @@ from app.services import bm25_index, vector_store
 from app.core.config import get_settings
 from app.db.models import Chunk, Document
 from app.db.session import SessionLocal
+from app.services import convert
 from app.services.chunking import chunk_document
 from app.services.embedding import embed_in_batches
+from app.services.parsing.docx import parse_docx
 from app.services.parsing.pdf import parse_pdf
+from app.services.parsing.pptx import parse_pptx
 
 settings = get_settings()
 
 # 送去 embedding 的文本带出处前缀：模型看到"《xx》第3页"，
 # 回答时更容易生成正确页码引用。数据库里存的是不带前缀的干净原文。
 PREFIX = "《{doc_name}》第{page}页\n"
+
+
+def _load_pages(document: Document):
+    """按媒介类型选解析器，产出统一的 TextPage 列表。
+
+    约定：所有解析器都返回 [(page_no, text)]，page_no 从 1 开始。
+    视频是个例外（按时间窗切），到 Day 3 再接。
+    """
+    media_type = document.media_type or "pdf"
+    if media_type == "pptx":
+        return parse_pptx(document.stored_path)
+    if media_type == "docx":
+        return parse_docx(document.stored_path)
+    return parse_pdf(document.stored_path)
 
 
 def _fail(session, document_id: int, exc: Exception) -> None:
@@ -46,10 +63,20 @@ def index_document(document_id: int) -> None:
         document.status = "parsing"
         session.commit()
 
-        pages = parse_pdf(document.stored_path)
+        pages = _load_pages(document)
+
+        # PPT/DOCX 顺手转一份 PDF 供预览。失败不影响索引——
+        # 没有 LibreOffice 时就是"能搜到但点不进去"，比整个索引失败好。
+        if (document.media_type or "pdf") in ("pptx", "docx"):
+            pdf = convert.to_pdf(document.stored_path)
+            document.converted_path = str(pdf) if pdf else ""
+
         chunks, skipped = chunk_document(pages, settings.chunk_size, settings.chunk_overlap)
         if not chunks:
-            raise ValueError(f"没有解析出任何文本（跳过页：{skipped}），可能是扫描版 PDF")
+            raise ValueError(
+                f"没有解析出任何文本（跳过页：{skipped}），"
+                "可能是扫描版 PDF，或这份课件里全是图片"
+            )
 
         # ---------- 2. 写关系库（先清旧块，保证重建幂等） ----------
         session.query(Chunk).filter(Chunk.document_id == document.id).delete()

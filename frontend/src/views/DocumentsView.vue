@@ -79,9 +79,12 @@ function stopPolling() {
  * 上传前的校验：类型和大小。
  * 返回 false 会中断上传，el-upload 不会发请求。
  */
+const ALLOWED_EXT = ['.pdf', '.pptx', '.docx']
+
 function beforeUpload(rawFile: File): boolean {
-  if (!rawFile.name.toLowerCase().endsWith('.pdf')) {
-    ElMessage.error('目前只支持 PDF 文件')
+  const name = rawFile.name.toLowerCase()
+  if (!ALLOWED_EXT.some((ext) => name.endsWith(ext))) {
+    ElMessage.error('只支持 PDF / PPTX / DOCX 文件')
     return false
   }
   if (rawFile.size > 50 * 1024 * 1024) {
@@ -146,11 +149,13 @@ onUnmounted(stopPolling)
       :show-file-list="false"
       :before-upload="beforeUpload"
       :http-request="handleUpload"
-      accept=".pdf"
+      accept=".pdf,.pptx,.docx"
     >
       <div class="uploader-inner" v-loading="uploading">
         <p class="uploader-title">把 PDF 拖到这里，或点击选择文件</p>
-        <p class="uploader-tip">支持 .pdf，单文件不超过 50MB；上传后自动解析、切块、向量化</p>
+        <p class="uploader-tip">
+          支持 PDF / PPTX / DOCX，单文件不超过 50MB；上传后自动解析、切块、向量化
+        </p>
       </div>
     </el-upload>
 

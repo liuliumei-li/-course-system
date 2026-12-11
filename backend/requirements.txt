@@ -23,9 +23,17 @@ pymupdf==1.28.2       # PDF 解析，保留页码（import 名是 pymupdf，不�
 jieba==0.42.1         # 中文分词，BM25 必需（中文没有空格）
 rank-bm25==0.2.2      # BM25 关键词检索，纯 Python 实现
 
+# ---- 多格式解析 ----
+python-pptx==1.0.2    # PPTX → 逐页文本（一张幻灯片 = 一页）
+python-docx==1.2.0    # DOCX 元信息（按页解析走 LibreOffice 转 PDF）
+
 # 说明：曾使用 chromadb + langchain-chroma，但其 Rust SQLite 后端在本机
 # 安全策略下无法打开数据库（sqlx code 14），已改为 numpy 自实现并移除依赖。
 # 详见 README「已知取舍」。
+
+# 外部依赖（非 pip）：LibreOffice，用于把 PPTX/DOCX 转成 PDF 以便在线预览。
+# 未安装时解析与检索仍可用，只是这两类文件无法在线翻页。
+#   winget install TheDocumentFoundation.LibreOffice
 
 # 暂未使用，按需追加：
 #   python-pptx        PPT 解析

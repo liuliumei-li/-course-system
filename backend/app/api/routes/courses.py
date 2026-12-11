@@ -23,8 +23,9 @@ from app.services.indexing import index_document
 router = APIRouter()
 settings = get_settings()
 
-# M1 只支持 PDF，其他格式在 M2 之后再加。白名单而非黑名单：只放行确定认识的
-ALLOWED_SUFFIX = {".pdf": "pdf"}
+# 白名单而非黑名单：只放行确定认识的格式。
+# 后缀 → media_type，两者一致（pdf/pptx/docx），视频到 Day 3 再加
+ALLOWED_SUFFIX = {".pdf": "pdf", ".pptx": "pptx", ".docx": "docx"}
 
 
 @router.post("", response_model=CourseOut, status_code=status.HTTP_201_CREATED, summary="创建课程")
@@ -72,7 +73,8 @@ def upload_document(
 
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_SUFFIX:
-        raise HTTPException(status_code=400, detail=f"暂不支持 {suffix} 格式，目前只支持 PDF")
+        allowed = " / ".join(sorted(ALLOWED_SUFFIX))
+        raise HTTPException(status_code=400, detail=f"暂不支持 {suffix} 格式，目前支持 {allowed}")
 
     # 落盘用 uuid 文件名：既防同名覆盖，也防用户传 "../../etc/passwd" 这类路径
     target_dir = settings.upload_dir / str(course_id)
@@ -88,6 +90,7 @@ def upload_document(
         filename=file.filename or stored_path.name,  # 展示名保留用户原文件名
         stored_path=str(stored_path),
         file_type=ALLOWED_SUFFIX[suffix],
+        media_type=ALLOWED_SUFFIX[suffix],           # 与 file_type 同值，独立字段便于以后分化
         status="pending",
     )
     db.add(document)
