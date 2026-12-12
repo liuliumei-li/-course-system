@@ -73,6 +73,9 @@ def _build(course_id: int) -> tuple[BM25Okapi, list[dict[str, Any]]]:
         items.append(
             {
                 "chunk_id": f"{chunk.document_id}:{chunk.chunk_index}",
+                # document_id 单独留一份：按单份课件过滤时要用它，
+                # 从 chunk_id 里切字符串太脆
+                "document_id": chunk.document_id,
                 "doc_name": filename.rsplit(".", 1)[0],
                 "page_no": chunk.page_no,
                 # 位置抽象：与向量结果保持同一套字段
@@ -81,8 +84,6 @@ def _build(course_id: int) -> tuple[BM25Okapi, list[dict[str, Any]]]:
                 "text": chunk.content,
                 # BM25 命中没有余弦分，统一填 0.0，方便上层做阈值判断时求 max
                 "score": 0.0,
-                "location_type": getattr(chunk, "location_type", "page") or "page",
-                "location_value": getattr(chunk, "location_value", 0) or chunk.page_no,
             }
         )
 
@@ -112,8 +113,14 @@ def invalidate(course_id: int | None = None) -> None:
             _cache.pop(course_id, None)
 
 
-def search(query: str, course_id: int, top_k: int = 20) -> list[dict[str, Any]]:
-    """BM25 检索。返回结构与 vector_store.query 保持一致，便于融合。"""
+def search(
+    query: str, course_id: int, top_k: int = 20, document_id: int | None = None
+) -> list[dict[str, Any]]:
+    """BM25 检索。返回结构与 vector_store.query 保持一致，便于融合。
+
+    document_id 非空时只返回这一份课件的块。过滤放在排序**之前**，
+    否则截断后再筛会漏掉本该进榜的块。
+    """
     bm25, items = _get(course_id)
     if not items:
         return []
@@ -123,18 +130,24 @@ def search(query: str, course_id: int, top_k: int = 20) -> list[dict[str, Any]]:
         return []
 
     scores = bm25.get_scores(tokens)
-    # 只要分数 > 0 的（一个词都没命中的块没有意义）
+    # 只要分数 > 0 的（一个词都没命中的块没有意义）。
+    # 这里有 document_id 过滤时不能先截断再筛：排在前面的可能是别的课件，
+    # 截完再筛会导致结果数目莫名其妙变少。
     ranked = sorted(
         ((i, s) for i, s in enumerate(scores) if s > 0),
         key=lambda pair: pair[1],
         reverse=True,
-    )[:top_k]
+    )
 
     results = []
     for index, score in ranked:
         item = dict(items[index])
+        if document_id is not None and int(item.get("document_id", -1)) != int(document_id):
+            continue
         item["bm25"] = float(score)
         results.append(item)
+        if len(results) >= top_k:
+            break
     return results
 
 

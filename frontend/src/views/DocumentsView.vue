@@ -77,6 +77,19 @@ const searching = ref(false)
 /** null 表示"还没搜过"，区别于"搜过但没命中" */
 const searchHits = ref<SearchHit[] | null>(null)
 const searchElapsed = ref(0)
+/** 检索范围：null = 全课程；数字 = 只搜这一份课件 */
+const searchScope = ref<number | null>(null)
+/** 记录本次结果实际用的范围，避免用户改了下拉框但结果还是旧的却显示错标签 */
+const resultScope = ref<number | null>(null)
+
+/** 已索引完成的课件才可作为检索范围 */
+const indexedDocs = computed(() => docs.value.filter((d) => d.status === 'indexed'))
+
+/** 当前范围的名字，用于结果区提示 */
+const scopeName = computed(() => {
+  if (resultScope.value === null) return ''
+  return indexedDocs.value.find((d) => d.id === resultScope.value)?.filename ?? '该课件'
+})
 
 /**
  * 检索结果里的片段原文带《文档名》位置 的前缀，
@@ -96,11 +109,17 @@ async function doSearch() {
   }
   searching.value = true
   const started = performance.now()
+  const scope = searchScope.value
   try {
-    const result = await searchDocuments(q, courseId.value, 8)
+    const result = await searchDocuments(q, courseId.value, 8, scope)
     searchHits.value = result.hits
+    resultScope.value = scope
     searchElapsed.value = Math.round(performance.now() - started)
-    if (!result.hits.length) ElMessage.info('没有匹配的片段，换个说法试试')
+    if (!result.hits.length) {
+      ElMessage.info(
+        scope === null ? '没有匹配的片段，换个说法试试' : '这份课件里没有匹配的片段',
+      )
+    }
   } catch (e) {
     ElMessage.error((e as Error).message)
   } finally {
@@ -111,6 +130,7 @@ async function doSearch() {
 function clearSearch() {
   searchQuery.value = ''
   searchHits.value = null
+  resultScope.value = null
 }
 
 // ---- 课件预览 ----
@@ -381,11 +401,30 @@ onUnmounted(stopPolling)
 
     <!-- 知识检索：只查片段、不调大模型，约 150ms 返回 -->
     <div class="search-bar">
+      <!-- 范围选择：默认整个课程，也可以只搜某一份课件 -->
+      <el-select
+        v-model="searchScope"
+        class="scope-select"
+        :disabled="!hasIndexed"
+        placeholder="检索范围"
+      >
+        <el-option label="全部课件" :value="null" />
+        <el-option
+          v-for="d in indexedDocs"
+          :key="d.id"
+          :label="d.filename"
+          :value="d.id"
+        />
+      </el-select>
+
       <el-input
         v-model="searchQuery"
+        class="scope-input"
         :placeholder="
           hasIndexed
-            ? '在本科目中检索知识点，例如：用例图的元素、黑盒测试'
+            ? searchScope === null
+              ? '在本科目中检索知识点，例如：用例图的元素、黑盒测试'
+              : '只在这份课件里检索'
             : noContentHint
         "
         :disabled="!hasIndexed"
@@ -405,6 +444,10 @@ onUnmounted(stopPolling)
       <header class="hit-head">
         <span>
           命中 <strong>{{ searchHits.length }}</strong> 个片段
+          <!-- 限定了课件就把范围标出来，否则用户不知道"为什么比上次少" -->
+          <el-tag v-if="resultScope !== null" size="small" type="warning" class="scope-tag">
+            仅《{{ scopeName }}》
+          </el-tag>
           <span class="hit-elapsed">· {{ searchElapsed }}ms · 纯检索，未调用大模型</span>
         </span>
         <el-button link type="primary" @click="clearSearch">清空结果</el-button>
@@ -559,7 +602,26 @@ onUnmounted(stopPolling)
 /* ---- 检索 ---- */
 
 .search-bar {
+  display: flex;
+  gap: 8px;
   margin-bottom: 16px;
+}
+
+/* 范围下拉固定宽度，输入框占满剩余空间 */
+.scope-select {
+  width: 190px;
+  flex-shrink: 0;
+}
+
+.scope-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 结果区里的"仅《xxx》"标签 */
+.scope-tag {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 
 .hit-panel {

@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=200, description="用户问题，1–200 字")
     course_id: int = Field(description="限定在某门课程内检索")
+    # 非空表示只在这一份课件里检索（"本课件检索"）；空表示整个课程
+    document_id: int | None = Field(default=None, description="限定在某一份课件内")
     # le=20 是保护：一次返回太多片段，前端渲染不动，向量库也白算
     top_k: int = Field(default=5, ge=1, le=20, description="返回条数，1–20")
 
@@ -26,3 +28,5 @@ class SearchResponse(BaseModel):
     course_id: int
     total: int                       # 实际命中条数（可能少于 top_k）
     hits: list[SearchHit]
+    # 本次检索限定的课件 id（整体检索为 None），前端据此显示"仅在本课件内"
+    document_id: int | None = None

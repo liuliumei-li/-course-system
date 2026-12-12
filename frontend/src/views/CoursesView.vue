@@ -233,7 +233,15 @@ onMounted(load)
       style="width: 100%"
     >
       <el-table-column prop="id" label="ID" width="70" />
-      <el-table-column prop="name" label="课程名" min-width="160" />
+      <!-- 课程名就是入口：学习系统里"点课程名进课程"是最自然的约定，
+           右下角再放一个按钮反而重复 -->
+      <el-table-column label="课程名" min-width="180">
+        <template #default="{ row }">
+          <router-link :to="`/courses/${row.id}`" class="course-link">
+            {{ row.name }}
+          </router-link>
+        </template>
+      </el-table-column>
       <el-table-column prop="code" label="课程代码" width="140" />
       <el-table-column prop="description" label="简介" min-width="200" show-overflow-tooltip />
 
@@ -254,12 +262,9 @@ onMounted(load)
         </template>
       </el-table-column>
 
-      <!-- ← 新增这一列：点击跳到 /courses/{id} 的资料页 -->
-      <el-table-column label="操作" :width="isTeacher ? 180 : 130" fixed="right">
+      <!-- 入口在课程名上，这里只放次要操作 -->
+      <el-table-column label="操作" :width="isTeacher ? 140 : 90" fixed="right">
         <template #default="{ row }">
-          <el-button type="primary" link @click="router.push(`/courses/${row.id}`)">
-            资料
-          </el-button>
           <!-- 学情监控、编辑都是教师专属；删除收进编辑弹窗，避免误触 -->
           <el-button
             v-if="isTeacher"
@@ -383,6 +388,19 @@ onMounted(load)
 .toolbar h2 {
   margin: 0;
   font-size: 18px;
+}
+
+/* 课程名当入口：主色 + 悬停下划线。
+   字号比正文略大，让人一眼看出"这是本行的主体，不是普通字段" */
+.course-link {
+  color: var(--app-primary);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.course-link:hover {
+  text-decoration: underline;
 }
 
 /* ---- 学生：可选课程 ---- */

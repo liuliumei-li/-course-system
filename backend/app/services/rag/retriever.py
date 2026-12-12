@@ -18,13 +18,17 @@ from app.services.rag import reranker, rewriter
 settings = get_settings()
 
 
-def _vector_search(query: str, course_id: int, top_k: int) -> list[dict[str, Any]]:
+def _vector_search(
+    query: str, course_id: int, top_k: int, document_id: int | None = None
+) -> list[dict[str, Any]]:
     """向量检索。问题必须用同一个 embedding 模型编码，否则向量空间不一致。"""
     query = query.strip()
     if not query:
         return []
     query_embedding = embed_in_batches([query])[0]
-    return vector_store.query(query_embedding, course_id=course_id, top_k=top_k)
+    return vector_store.query(
+        query_embedding, course_id=course_id, top_k=top_k, document_id=document_id
+    )
 
 
 def _rrf_fuse(
@@ -67,13 +71,15 @@ def retrieve(
     rewrite: bool | None = None,
     history: list[dict[str, str]] | None = None,
     rerank: bool | None = None,
+    document_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """在线检索的唯一入口。
 
-    mode     : "vector" / "hybrid"，不传则跟随配置
-    rewrite  : 是否先做查询改写，不传则跟随配置
-    history  : 最近几轮对话，供改写补全"它""这个"之类的指代
-    rerank   : 是否用交叉编码器重排，不传则跟随配置
+    mode        : "vector" / "hybrid"，不传则跟随配置
+    rewrite     : 是否先做查询改写，不传则跟随配置
+    history     : 最近几轮对话，供改写补全"它""这个"之类的指代
+    rerank      : 是否用交叉编码器重排，不传则跟随配置
+    document_id : 只在这一份课件里检索（"本课件检索"）；None 表示整个课程
 
     重排的位置很讲究：**在融合之后、截断之前**。
     先取 20 个候选（RRF 排序），再让交叉编码器挑出最像答案的 5 个；
@@ -93,11 +99,13 @@ def retrieve(
     fetch_k = max(top_k, settings.rerank_candidates) if use_rerank else top_k
 
     if mode == "vector":
-        hits = _vector_search(search_query, course_id, fetch_k)
+        hits = _vector_search(search_query, course_id, fetch_k, document_id)
     else:
         candidates = max(fetch_k, settings.hybrid_candidates)
-        vector_hits = _vector_search(search_query, course_id, candidates)
-        keyword_hits = bm25_index.search(search_query, course_id, candidates)
+        vector_hits = _vector_search(search_query, course_id, candidates, document_id)
+        keyword_hits = bm25_index.search(
+            search_query, course_id, candidates, document_id
+        )
 
         if not keyword_hits:
             hits = vector_hits[:fetch_k]

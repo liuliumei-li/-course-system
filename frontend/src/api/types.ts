@@ -133,6 +133,8 @@ export interface SearchResult {
   /** 实际命中条数，可能少于请求的 top_k */
   total: number
   hits: SearchHit[]
+  /** 本次限定的课件 id；整课程检索时为 null */
+  document_id?: number | null
 }
 
 /** 学情：高频词 */

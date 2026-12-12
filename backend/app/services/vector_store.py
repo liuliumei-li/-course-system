@@ -127,8 +127,17 @@ def delete_document(document_id: int) -> int:
 
 
 def query(
-    query_embedding: list[float], course_id: int, top_k: int = 5
+    query_embedding: list[float],
+    course_id: int,
+    top_k: int = 5,
+    document_id: int | None = None,
 ) -> list[dict[str, Any]]:
+    """向量检索。
+
+    document_id 非空时只在这一份课件里找（"本课件检索"）。
+    过滤放在**打分之前**（构建 allowed 掩码），而不是取完 top_k 再筛——
+    否则可能筛完只剩 1 条，明明库里还有别的相关块。
+    """
     vectors, meta = _load_cached()
     if not meta:
         return []
@@ -136,7 +145,13 @@ def query(
     q = _normalize(np.asarray(query_embedding, dtype=np.float32).reshape(1, -1))[0]
     scores = vectors @ q  # 都已归一化，内积 = 余弦相似度
 
-    allowed = np.array([m["course_id"] == int(course_id) for m in meta])
+    allowed = np.array(
+        [
+            m["course_id"] == int(course_id)
+            and (document_id is None or int(m.get("document_id", -1)) == int(document_id))
+            for m in meta
+        ]
+    )
     if not allowed.any():
         return []
 
