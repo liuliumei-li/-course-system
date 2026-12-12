@@ -9,9 +9,9 @@
  */
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'        // ← 新增：编程式跳转
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { createCourse, listCourses } from '@/api/course'
+import { createCourse, deleteCourse, listCourses } from '@/api/course'
 import type { Course } from '@/api/types'
 
 const router = useRouter()                     // ← 新增：拿到路由实例
@@ -40,6 +40,32 @@ async function load() {
   } finally {
     // finally 保证异常时也关掉 loading，否则表格永远转圈
     loading.value = false
+  }
+}
+
+/**
+ * 删除课程。
+ *
+ * 这是全系统破坏性最大的操作：会连带删掉课件、知识块、向量和全部会话记录。
+ * 所以确认文案里把"会删掉什么"说清楚，而不是只说"确定删除吗"。
+ */
+async function removeCourse(course: Course) {
+  try {
+    await ElMessageBox.confirm(
+      `将删除「${course.name}」，以及该课程下的全部课件、知识块与问答记录。此操作不可恢复。`,
+      '删除课程',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return // 取消
+  }
+
+  try {
+    await deleteCourse(course.id)
+    ElMessage.success('课程已删除')
+    await load()
+  } catch (e) {
+    ElMessage.error((e as Error).message)
   }
 }
 
@@ -98,7 +124,7 @@ onMounted(load)
       </el-table-column>
 
       <!-- ← 新增这一列：点击跳到 /courses/{id} 的资料页 -->
-      <el-table-column label="操作" width="100" fixed="right">
+      <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
           <!--
             type="primary" link：显示成蓝色文字按钮，不撑高行高
@@ -107,6 +133,7 @@ onMounted(load)
           <el-button type="primary" link @click="router.push(`/courses/${row.id}`)">
             资料
           </el-button>
+          <el-button type="danger" link @click="removeCourse(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>

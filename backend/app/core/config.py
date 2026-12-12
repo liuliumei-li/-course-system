@@ -60,7 +60,13 @@ class Settings(BaseSettings):
     chunk_overlap: int = 80
     retrieve_top_k: int = 10
     context_top_k: int = 5
-    min_relevance_score: float = 0.35
+    min_relevance_score: float = 0.48
+    # ↑ 拒答阈值，**必须随语料重新校准**，不是拍脑袋的常数。
+    # 实测（2026-12-12，171 个块 / 3 份 PDF + PPT + Word + 视频）：
+    #   可答题 top-1 最低 0.532，应拒答 top-1 最高 0.430，间隙 0.102，取中点 0.48。
+    # 语料只有 127 个块时这个空隙在 0.40 附近；加了「第1章导论」后
+    # 应拒答题的分数被抬高（教材/考试相关词变多），0.40 就失效了。
+    # 换语料后请重跑 eval_retrieval.py 里打印的分布再定。
 
     # ---- 检索模式 ----
     # vector：只用向量；hybrid：向量 + BM25 混合（推荐）
@@ -80,6 +86,16 @@ class Settings(BaseSettings):
     query_rewrite: bool = False
     # 改写时带几条历史消息，用于补全"它""这个"这类指代；0 表示不带
     rewrite_history_turns: int = 2
+
+    # ---- 重排（rerank）----
+    # 交叉编码器把 (问题, 片段) 拼起来过一遍模型，比双塔余弦更能判断"是否在回答问题"。
+    # 实测（29 道可答题）：R@1 75.9% → 86.2%，R@3 86.2% → 96.6%，MRR 0.825 → 0.908，
+    # 代价是检索延迟 240ms → 465ms（相对 2–6 秒的生成时间可接受）。
+    rerank_enabled: bool = True
+    # 送进重排的候选数。**不是越多越好**：
+    #   8 → R@1 79.3%   10 → 86.2%   12 → 86.2%(慢 160ms)   15/20 → 79.3%
+    # 候选越多，长片段越容易靠词面重叠把正确答案挤下去。10 是实测拐点。
+    rerank_candidates: int = 10
 
     # ---- 视频转写（ASR）----
     # faster-whisper 的模型名：tiny / base / small / medium / large-v3

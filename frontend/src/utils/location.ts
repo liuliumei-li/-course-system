@@ -24,3 +24,29 @@ export function formatLocation(
   // 老数据没有 location_value 时退回 page_no
   return `第${source.location_value ?? source.page_no}页`
 }
+
+/**
+ * 紧凑位置：给气泡里的小标签用。
+ * 「第21页」→「21页」，省两个字，一行能多放一个标签。
+ */
+export function formatLocationShort(
+  source: Pick<SourceRef, 'location_type' | 'location_value' | 'page_no'>,
+): string {
+  if (source.location_type === 'time') {
+    return formatSeconds(source.location_value ?? 0)
+  }
+  return `${source.location_value ?? source.page_no}页`
+}
+
+/**
+ * 文档简称：去掉「第N章-」这种章节前缀，太长再截断。
+ *
+ * 目录里显示全名（《第3章-软件需求》），但气泡里的出处标签宽度有限，
+ * 五个标签并排时全名会换行成两行，反而更难读。
+ * 章节号在同一个课程里几乎是噪音——学生记的是「软件需求」而不是「第3章」。
+ */
+export function shortDocName(name: string): string {
+  const stripped = name.replace(/^第[0-9一二三四五六七八九十百]+章[\s\-—_·.]*/, '').trim()
+  const base = stripped || name
+  return base.length > 6 ? `${base.slice(0, 6)}…` : base
+}

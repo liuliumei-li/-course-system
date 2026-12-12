@@ -12,9 +12,10 @@ import type { UploadRequestOptions } from 'element-plus'
 
 import { getCourse, listDocuments } from '@/api/course'
 import { deleteDocument, uploadDocument } from '@/api/document'
-import type { Course, DocumentItem, DocumentStatus } from '@/api/types'
+import { searchDocuments } from '@/api/search'
+import type { Course, DocumentItem, DocumentStatus, SearchHit } from '@/api/types'
 import VideoPlayer from '@/components/VideoPlayer.vue'
-import { formatSeconds } from '@/utils/location'
+import { formatLocation, formatSeconds } from '@/utils/location'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,23 +28,138 @@ const docs = ref<DocumentItem[]>([])
 const loading = ref(false)
 const uploading = ref(false)
 
+// ---- 上传进度 ----
+const uploadName = ref('')
+const uploadPercent = ref(0)
+const uploadLoaded = ref(0)
+const uploadTotal = ref(0)
+
+// ---- 索引用时 ----
+/** 每秒滴答一次，驱动"已等待 N 秒"的显示；不刷新数据，只触发重渲染 */
+const now = ref(Date.now())
+/** 记录每个文档第一次被看到处于"进行中"的时刻（本地时间戳） */
+const activeSince = new Map<number, number>()
+let tickTimer: number | undefined
+
+function startTicker() {
+  if (tickTimer !== undefined) return
+  tickTimer = window.setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+}
+
+function stopTicker() {
+  if (tickTimer !== undefined) {
+    window.clearInterval(tickTimer)
+    tickTimer = undefined
+  }
+}
+
+/** 该文档已经"进行中"多少秒；不在进行中返回 0 */
+function elapsedOf(doc: DocumentItem): number {
+  const since = activeSince.get(doc.id)
+  if (since === undefined) return 0
+  return Math.max(0, Math.floor((now.value - since) / 1000))
+}
+
+/** 进度卡片的补充说明：让用户知道"慢是正常的" */
+function progressHint(doc: DocumentItem): string {
+  if (doc.media_type === 'video' && (doc.status === 'parsing' || doc.status === 'indexing')) {
+    return '视频需要先转写音频，约需 1 分钟'
+  }
+  return ''
+}
+
+// ---- 知识检索 ----
+const searchQuery = ref('')
+const searching = ref(false)
+/** null 表示"还没搜过"，区别于"搜过但没命中" */
+const searchHits = ref<SearchHit[] | null>(null)
+const searchElapsed = ref(0)
+
+/**
+ * 检索结果里的片段原文带《文档名》位置 的前缀，
+ * 显示时去掉，因为卡片上已经单独显示来源了，重复一遍很吵。
+ */
+function snippet(text: string): string {
+  const [first, ...rest] = text.split('\n')
+  if (rest.length && first.startsWith('《')) return rest.join('\n').trim()
+  return text.trim()
+}
+
+async function doSearch() {
+  const q = searchQuery.value.trim()
+  if (!q) {
+    ElMessage.warning('请输入要检索的内容')
+    return
+  }
+  searching.value = true
+  const started = performance.now()
+  try {
+    const result = await searchDocuments(q, courseId.value, 8)
+    searchHits.value = result.hits
+    searchElapsed.value = Math.round(performance.now() - started)
+    if (!result.hits.length) ElMessage.info('没有匹配的片段，换个说法试试')
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  } finally {
+    searching.value = false
+  }
+}
+
+function clearSearch() {
+  searchQuery.value = ''
+  searchHits.value = null
+}
+
 // ---- 课件预览 ----
 const previewVisible = ref(false)
 const previewKind = ref<'pdf' | 'video'>('pdf')
 const previewDocId = ref<number | null>(null)
 const previewTitle = ref('')
+/** PDF 要打开的页（1-based） */
+const previewPage = ref(1)
+/** 视频起始秒数 */
+const previewStart = ref(0)
 
-/** 视频的秒数不需要定位，PDF/PPT/DOCX 从头打开即可 */
+/** 从课件卡片打开：不定位，PDF 从头，视频从头 */
 function openPreview(doc: DocumentItem) {
   previewDocId.value = doc.id
   previewTitle.value = doc.filename
   previewKind.value = doc.media_type === 'video' ? 'video' : 'pdf'
+  previewPage.value = 1
+  previewStart.value = 0
   previewVisible.value = true
 }
 
-const previewFileUrl = computed(() =>
-  previewDocId.value === null ? '' : `/api/documents/${previewDocId.value}/file`,
-)
+/**
+ * 从检索结果打开：定位到该片段的位置。
+ * 命中项的 chunk_id 形如 "6:23"，前半段就是文档 id。
+ */
+function openHit(hit: SearchHit) {
+  const docId = Number(String(hit.chunk_id).split(':', 1)[0])
+  if (!docId || Number.isNaN(docId)) {
+    ElMessage.warning('这条片段缺少文档信息，无法打开')
+    return
+  }
+  previewDocId.value = docId
+  previewKind.value = hit.location_type === 'time' ? 'video' : 'pdf'
+  previewPage.value = hit.location_value || 1
+  previewStart.value = hit.location_value || 0
+  previewTitle.value = `《${hit.doc_name}》${formatLocation({
+    location_type: hit.location_type as 'page' | 'time',
+    location_value: hit.location_value,
+    page_no: hit.page_no,
+  })}`
+  previewVisible.value = true
+}
+
+/** PDF 预览地址：带 #page 锚点，浏览器查看器会跳页 */
+const previewFileUrl = computed(() => {
+  if (previewDocId.value === null) return ''
+  const base = `/api/documents/${previewDocId.value}/file`
+  return previewKind.value === 'video' ? base : `${base}#page=${previewPage.value}&zoom=page-width`
+})
 
 /** 这些状态表示"后台还在干活"，需要继续轮询 */
 const ACTIVE_STATUS: DocumentStatus[] = ['pending', 'parsing', 'indexing']
@@ -73,6 +189,16 @@ async function loadCourse() {
 async function loadDocs() {
   try {
     docs.value = await listDocuments(courseId.value)
+
+    // 维护"从什么时候开始等待"：新进入进行中状态的记下当前时刻，
+    // 已经结束的把记录删掉，避免长大后误用旧时间戳
+    for (const doc of docs.value) {
+      if (ACTIVE_STATUS.includes(doc.status)) {
+        if (!activeSince.has(doc.id)) activeSince.set(doc.id, Date.now())
+      } else {
+        activeSince.delete(doc.id)
+      }
+    }
   } catch (e) {
     ElMessage.error((e as Error).message)
   }
@@ -81,6 +207,7 @@ async function loadDocs() {
 /** 开始轮询：每 2 秒刷一次，直到没有"进行中"的文档 */
 function startPolling() {
   if (pollTimer !== undefined) return // 已经在轮询，别重复开
+  startTicker() // 面板上的"已等待 N 秒"要每秒动，比轮询更细
   pollTimer = window.setInterval(async () => {
     await loadDocs()
     const stillWorking = docs.value.some((d) => ACTIVE_STATUS.includes(d.status))
@@ -93,6 +220,7 @@ function stopPolling() {
     window.clearInterval(pollTimer)
     pollTimer = undefined
   }
+  stopTicker()
 }
 
 /**
@@ -123,10 +251,18 @@ function beforeUpload(rawFile: File): boolean {
  * 而是自己调 axios，这样能复用统一的拦截器（错误提示、超时）。
  */
 async function handleUpload(options: UploadRequestOptions) {
+  const file = options.file as File
   uploading.value = true
+  uploadName.value = file.name
+  uploadPercent.value = 0
+  uploadLoaded.value = 0
+  uploadTotal.value = file.size
   try {
-    // options.file 是 Element Plus 包装过的 File，运行时就是 File
-    const doc = await uploadDocument(courseId.value, options.file as File)
+    const doc = await uploadDocument(courseId.value, file, (percent, loaded, total) => {
+      uploadPercent.value = percent
+      uploadLoaded.value = loaded
+      uploadTotal.value = total
+    })
     ElMessage.success(`${doc.filename} 已上传，正在后台索引`)
 
     // 立刻刷新一次，让用户马上看到"排队中"这条记录
@@ -136,7 +272,13 @@ async function handleUpload(options: UploadRequestOptions) {
     ElMessage.error((e as Error).message)
   } finally {
     uploading.value = false
+    uploadPercent.value = 0
   }
+}
+
+/** 字节 → 人类可读的 MB，上传进度用 */
+function formatMB(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 /** 卡片左上角的类型徽标：不引图标库，直接用短文字 + 配色区分 */
@@ -199,6 +341,46 @@ onUnmounted(stopPolling)
       </el-button>
     </div>
 
+    <!-- 知识检索：只查片段、不调大模型，约 150ms 返回 -->
+    <div class="search-bar">
+      <el-input
+        v-model="searchQuery"
+        placeholder="在本科目中检索知识点，例如：用例图的元素、黑盒测试"
+        clearable
+        @keyup.enter="doSearch"
+      >
+        <template #append>
+          <el-button :loading="searching" @click="doSearch">检索</el-button>
+        </template>
+      </el-input>
+    </div>
+
+    <!-- 检索结果：命中片段列表，点一条直接跳到对应页 / 时间点 -->
+    <section v-if="searchHits" class="hit-panel">
+      <header class="hit-head">
+        <span>
+          命中 <strong>{{ searchHits.length }}</strong> 个片段
+          <span class="hit-elapsed">· {{ searchElapsed }}ms · 纯检索，未调用大模型</span>
+        </span>
+        <el-button link type="primary" @click="clearSearch">清空结果</el-button>
+      </header>
+
+      <ul class="hit-list">
+        <li v-for="hit in searchHits" :key="hit.chunk_id" class="hit-item" @click="openHit(hit)">
+          <div class="hit-meta">
+            <span class="hit-doc">{{ hit.doc_name }}</span>
+            <span class="hit-loc">
+              {{ formatLocation({ location_type: hit.location_type as 'page' | 'time', location_value: hit.location_value, page_no: hit.page_no }) }}
+            </span>
+            <span class="hit-score">{{ hit.score.toFixed(3) }}</span>
+          </div>
+          <p class="hit-text">{{ snippet(hit.text) }}</p>
+        </li>
+      </ul>
+
+      <el-empty v-if="!searchHits.length" description="没有匹配的片段，换个说法试试" />
+    </section>
+
     <!-- drag：支持拖拽；show-file-list=false：文件列表交给下面的表格显示 -->
     <el-upload
       class="uploader"
@@ -208,11 +390,27 @@ onUnmounted(stopPolling)
       :http-request="handleUpload"
       accept=".pdf,.pptx,.docx,.mp4,.webm,.mov"
     >
-      <div class="uploader-inner" v-loading="uploading">
-        <p class="uploader-title">把课件拖到这里，或点击选择文件</p>
-        <p class="uploader-tip">
-          支持 PDF / PPTX / DOCX / MP4；课件 50MB 以内，视频 500MB 以内
-        </p>
+      <!-- 上传中显示真实进度；空闲时显示提示文案 -->
+      <div class="uploader-inner">
+        <template v-if="uploading">
+          <p class="uploader-title uploading-name">{{ uploadName }}</p>
+          <el-progress
+            :percentage="uploadPercent"
+            :stroke-width="6"
+            :show-text="false"
+            class="upload-progress"
+          />
+          <p class="uploader-tip">
+            正在上传 {{ uploadPercent }}% ·
+            {{ formatMB(uploadLoaded) }} / {{ formatMB(uploadTotal) }}
+          </p>
+        </template>
+        <template v-else>
+          <p class="uploader-title">把课件拖到这里，或点击选择文件</p>
+          <p class="uploader-tip">
+            支持 PDF / PPTX / DOCX / MP4；课件 50MB 以内，视频 500MB 以内
+          </p>
+        </template>
       </div>
     </el-upload>
 
@@ -226,7 +424,8 @@ onUnmounted(stopPolling)
             {{ typeLabel(doc) }}
           </span>
           <el-tag :type="STATUS_META[doc.status as DocumentStatus].type" size="small">
-            {{ STATUS_META[doc.status as DocumentStatus].text }}
+            {{ STATUS_META[doc.status as DocumentStatus].text
+            }}<template v-if="elapsedOf(doc) > 0"> · {{ elapsedOf(doc) }}s</template>
           </el-tag>
         </header>
 
@@ -240,6 +439,9 @@ onUnmounted(stopPolling)
           <span class="dot">·</span>
           <span>{{ doc.chunk_count }} 个知识块</span>
         </p>
+
+        <!-- 视频索引慢是正常的，提前说明，避免用户以为卡死 -->
+        <p v-if="progressHint(doc)" class="doc-hint">{{ progressHint(doc) }}</p>
 
         <p class="doc-time">{{ new Date(doc.created_at).toLocaleString() }}</p>
 
@@ -271,7 +473,7 @@ onUnmounted(stopPolling)
         </div>
       </template>
 
-      <VideoPlayer v-if="previewKind === 'video'" :src="previewFileUrl" />
+      <VideoPlayer v-if="previewKind === 'video'" :src="previewFileUrl" :start="previewStart" />
       <iframe v-else :src="previewFileUrl" class="pdf-frame" :title="previewTitle" />
     </el-drawer>
   </div>
@@ -290,6 +492,91 @@ onUnmounted(stopPolling)
   align-items: center;
   justify-content: space-between;
   margin-bottom: 16px;
+}
+
+/* ---- 检索 ---- */
+
+.search-bar {
+  margin-bottom: 16px;
+}
+
+.hit-panel {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-r);
+  background: var(--app-surface);
+  box-shadow: var(--app-shadow);
+}
+
+.hit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--app-text-2);
+}
+
+.hit-elapsed {
+  color: var(--app-text-3);
+}
+
+.hit-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hit-item {
+  padding: 10px 12px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.hit-item:hover {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+.hit-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.hit-doc {
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.hit-loc {
+  color: var(--el-color-primary);
+}
+
+.hit-score {
+  margin-left: auto;
+  color: var(--app-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.hit-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--app-text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .left {
@@ -317,6 +604,21 @@ onUnmounted(stopPolling)
   margin: 0 0 8px;
   font-size: 15px;
   color: #303133;
+}
+
+/* 上传中的文件名：可能很长，单行省略 */
+.uploading-name {
+  max-width: 420px;
+  margin-left: auto;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-progress {
+  max-width: 420px;
+  margin: 0 auto 10px;
 }
 
 .drawer-header {
@@ -454,6 +756,13 @@ onUnmounted(stopPolling)
   color: var(--el-color-danger);
   background: var(--el-color-danger-light-9);
   word-break: break-all;
+}
+
+/* 索引进度提示：告诉用户"慢是正常的"，比单纯转圈更有安抚作用 */
+.doc-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--el-color-warning);
 }
 
 .card-actions {

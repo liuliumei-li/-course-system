@@ -14,6 +14,7 @@ from app.db.models import Conversation, Message
 from app.db.session import SessionLocal, get_db
 from app.schemas.chat import AskRequest, AskResponse, SourceRef
 from app.services.rag.chain import generate_answer, stream_answer
+from app.services.rag.prompt import strip_location_prefix
 from app.services.rag.retriever import retrieve
 
 router = APIRouter()
@@ -26,13 +27,19 @@ REFUSAL_TEXT = "资料中未涉及相关内容。建议换个问法，或确认�
 HISTORY_TURNS = 6
 
 def _best_score(hits: list[dict[str, Any]]) -> float:
-    """取所有命中里最高的余弦相似度。
+    """取候选池里最高的余弦相似度，用于拒答判断。
 
-    混合检索之后不能再用 hits[0]["score"]：
-    排序依据变成了 RRF，第一名可能是个 BM25 命中的块（余弦分是 0.0），
-    拿它做阈值判断会导致"永远拒答"。
+    两个坑：
+    1. 混合检索后不能再用 hits[0]["score"]：排序依据是 RRF，第一名可能是
+       BM25 命中的块（余弦分 0.0），拿它判断会"永远拒答"。
+    2. 开了重排后，还要用 pool_best：重排分是 sigmoid 值，和 0.48 的余弦阈值
+       不是同一个尺度；而且重排会把某些余弦高分但排序靠后的块挤出前 5，
+       如果只看返回的 5 条，拒答行为会莫名其妙地变化。
     """
-    return max((float(h["score"]) for h in hits), default=0.0)
+    return max(
+        (float(h.get("pool_best") or h["score"]) for h in hits),
+        default=0.0,
+    )
 
 
 def _source_dict(hit: dict[str, Any]) -> dict[str, Any]:
@@ -51,6 +58,10 @@ def _source_dict(hit: dict[str, Any]) -> dict[str, Any]:
         # 位置抽象：前端优先读这两个字段（第 N 页 / 12:34）
         "location_type": hit.get("location_type", "page"),
         "location_value": int(hit.get("location_value") or hit.get("page_no") or 0),
+        # 原文片段：引用面板据此显示"模型到底读了什么"，让用户能核验。
+        # 去掉内部的《文档名》位置 前缀，并截断——整段原文进 JSON 会让
+        # 历史消息的体积膨胀好几倍，而用户核验只需要看开头。
+        "text": strip_location_prefix(hit.get("text", ""))[:300],
         "score": round(float(hit["score"]), 4),
     }
 

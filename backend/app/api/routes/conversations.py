@@ -1,6 +1,6 @@
-"""会话接口：列表与消息明细，M4-4 的历史侧栏会用到。"""
+"""会话接口：列表、消息明细、删除。"""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -32,3 +32,23 @@ def list_messages(conversation_id: int, db: Session = Depends(get_db)) -> list[M
             .order_by(Message.id)     # 消息必须正序，否则前端会倒着显示
         )
     )
+
+
+@router.delete(
+    "/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除会话（连带该会话的所有消息）",
+)
+def delete_conversation(conversation_id: int, db: Session = Depends(get_db)) -> Response:
+    """删除一条历史会话。
+
+    消息由 conversations → messages 的 ON DELETE CASCADE 自动清掉，
+    这里只需要删会话本身。
+    """
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail=f"会话 {conversation_id} 不存在")
+
+    db.delete(conversation)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

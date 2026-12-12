@@ -21,6 +21,8 @@ class SourceRef(BaseModel):
     # 位置：page（页码）或 time（视频起始秒数）
     location_type: str = "page"
     location_value: int = 0
+    # 原文片段（已去前缀、已截断到 300 字）。老历史消息没有这个字段，为空字符串
+    text: str = ""
     score: float
 
 

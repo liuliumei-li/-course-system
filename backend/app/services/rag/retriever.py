@@ -13,7 +13,7 @@ from typing import Any
 from app.core.config import get_settings
 from app.services import bm25_index, vector_store
 from app.services.embedding import embed_in_batches
-from app.services.rag import rewriter
+from app.services.rag import reranker, rewriter
 
 settings = get_settings()
 
@@ -66,37 +66,53 @@ def retrieve(
     mode: str | None = None,
     rewrite: bool | None = None,
     history: list[dict[str, str]] | None = None,
+    rerank: bool | None = None,
 ) -> list[dict[str, Any]]:
     """在线检索的唯一入口。
 
     mode     : "vector" / "hybrid"，不传则跟随配置
     rewrite  : 是否先做查询改写，不传则跟随配置
     history  : 最近几轮对话，供改写补全"它""这个"之类的指代
+    rerank   : 是否用交叉编码器重排，不传则跟随配置
+
+    重排的位置很讲究：**在融合之后、截断之前**。
+    先取 20 个候选（RRF 排序），再让交叉编码器挑出最像答案的 5 个；
+    如果先截到 5 再重排，可选的余地就没了，等于白排。
     """
     top_k = top_k or settings.retrieve_top_k
     mode = mode or settings.retrieval_mode
     use_rewrite = settings.query_rewrite if rewrite is None else rewrite
+    use_rerank = settings.rerank_enabled if rerank is None else rerank
 
     # 改写只影响"拿去检索的那句话"，原问题仍然用于拼 prompt
     search_query = (
         rewriter.rewrite_query(query, history) if use_rewrite else query
     )
 
+    # 开了重排就要多留候选，给重排留出挑选空间
+    fetch_k = max(top_k, settings.rerank_candidates) if use_rerank else top_k
+
     if mode == "vector":
-        return _vector_search(search_query, course_id, top_k)
+        hits = _vector_search(search_query, course_id, fetch_k)
+    else:
+        candidates = max(fetch_k, settings.hybrid_candidates)
+        vector_hits = _vector_search(search_query, course_id, candidates)
+        keyword_hits = bm25_index.search(search_query, course_id, candidates)
 
-    candidates = max(top_k, settings.hybrid_candidates)
-    vector_hits = _vector_search(search_query, course_id, candidates)
-    keyword_hits = bm25_index.search(search_query, course_id, candidates)
+        if not keyword_hits:
+            hits = vector_hits[:fetch_k]
+        elif not vector_hits:
+            hits = keyword_hits[:fetch_k]
+        else:
+            hits = _rrf_fuse(
+                [vector_hits, keyword_hits],
+                fetch_k,
+                settings.rrf_k,
+                weights=[settings.rrf_vector_weight, settings.rrf_bm25_weight],
+            )
 
-    if not keyword_hits:
-        return vector_hits[:top_k]
-    if not vector_hits:
-        return keyword_hits[:top_k]
+    if not use_rerank:
+        return hits[:top_k]
 
-    return _rrf_fuse(
-        [vector_hits, keyword_hits],
-        top_k,
-        settings.rrf_k,
-        weights=[settings.rrf_vector_weight, settings.rrf_bm25_weight],
-    )
+    # 重排失败（模型没下下来/环境不支持）时自动退回原顺序，不影响可用性
+    return reranker.rerank(query, hits, top_k)

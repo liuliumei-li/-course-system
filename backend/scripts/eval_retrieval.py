@@ -61,8 +61,13 @@ def main() -> None:
     # 用 None 而不是 False 很关键：False 会强制关闭配置里的开关，显示和实际行为对不上
     rewrite_flag = (sys.argv[3] == "rewrite") if len(sys.argv) > 3 else None
 
+    # 第四个参数：rerank / norerank，不传跟随配置
+    rerank_arg = sys.argv[4] if len(sys.argv) > 4 else None
+    rerank_flag = None if rerank_arg is None else (rerank_arg == "rerank")
+
     effective_mode = mode or settings.retrieval_mode
     effective_rewrite = settings.query_rewrite if rewrite_flag is None else rewrite_flag
+    effective_rerank = settings.rerank_enabled if rerank_flag is None else rerank_flag
 
     questions = json.loads(QUESTIONS.read_text(encoding="utf-8"))
 
@@ -85,6 +90,7 @@ def main() -> None:
 
     print(
         f"模式: {effective_mode}   改写: {'开' if effective_rewrite else '关'}   "
+        f"重排: {'开' if effective_rerank else '关'}   "
         f"top_k: {top_k}   rrf_k: {settings.rrf_k}   "
         f"权重: 向量 {settings.rrf_vector_weight} / BM25 {settings.rrf_bm25_weight}"
     )
@@ -100,6 +106,7 @@ def main() -> None:
             top_k,
             mode=mode,
             rewrite=rewrite_flag,
+            rerank=rerank_flag,
         )
         elapsed_ms = (time.perf_counter() - started) * 1000
         total_ms += elapsed_ms

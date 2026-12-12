@@ -109,3 +109,8 @@ export async function listMessages(conversationId: number): Promise<Message[]> {
   const { data } = await http.get<Message[]>(`/conversations/${conversationId}/messages`)
   return data
 }
+
+/** 删除一个会话（连带其消息），不可恢复 */
+export async function deleteConversation(conversationId: number): Promise<void> {
+  await http.delete(`/conversations/${conversationId}`)
+}

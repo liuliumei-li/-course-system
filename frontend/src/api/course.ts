@@ -38,3 +38,11 @@ export async function listDocuments(courseId: number): Promise<DocumentItem[]> {
   const { data } = await http.get<DocumentItem[]>(`/courses/${courseId}/documents`)
   return data
 }
+
+/**
+ * 删除课程：连带该课程下所有课件、知识块、向量与会话。
+ * 属于不可恢复操作，调用前务必让用户二次确认。
+ */
+export async function deleteCourse(courseId: number): Promise<void> {
+  await http.delete(`/courses/${courseId}`)
+}

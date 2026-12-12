@@ -89,6 +89,11 @@ export interface SourceRef {
   location_type?: 'page' | 'time'
   /** 页码或起始秒数 */
   location_value?: number
+  /**
+   * 该片段原文（已去前缀、截断到 300 字）。
+   * 老历史消息没有这个字段，为空字符串——面板据此决定要不要显示"原文"块。
+   */
+  text?: string
   /** 余弦相似度，0–1，越大越相关。M4-3 会用它画相关度条 */
   score: number
 }
@@ -105,8 +110,30 @@ export interface AskResponse {
   sources: SourceRef[]
 }
 
-/** 会话。对应后端 ConversationOut。 */
-export interface Conversation {
+/** 检索命中的一个片段。对应后端 SearchHit。 */
+export interface SearchHit {
+  /** 形如 "1:23"，即 文档id:块序号 */
+  chunk_id: string
+  doc_name: string
+  page_no: number
+  /** page（页码）或 time（视频起始秒数） */
+  location_type: string
+  location_value: number
+  score: number
+  /** 片段原文，带《文档名》位置 前缀 */
+  text: string
+}
+
+/** 检索结果。对应后端 SearchResponse。 */
+export interface SearchResult {
+  query: string
+  course_id: number
+  /** 实际命中条数，可能少于请求的 top_k */
+  total: number
+  hits: SearchHit[]
+}
+
+/** 会话。对应后端 ConversationOut。 */export interface Conversation {
   id: number
   course_id: number
   /** 标题取首次提问的前 20 字 */

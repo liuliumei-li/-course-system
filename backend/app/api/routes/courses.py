@@ -8,16 +8,26 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.routes.documents import to_document_out
 from app.core.config import get_settings
-from app.db.models import Course, Document
+from app.db.models import Conversation, Course, Document
 from app.db.session import get_db
 from app.schemas.course import CourseCreate, CourseOut
 from app.schemas.document import DocumentOut
+from app.services import bm25_index, vector_store
 from app.services.indexing import index_document
 
 router = APIRouter()
@@ -61,6 +71,48 @@ def get_course(course_id: int, db: Session = Depends(get_db)) -> Course:
     if course is None:
         raise HTTPException(status_code=404, detail=f"课程 {course_id} 不存在")
     return course
+
+
+@router.delete(
+    "/{course_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除课程（连带课件、知识块、向量、会话）",
+)
+def delete_course(course_id: int, db: Session = Depends(get_db)) -> Response:
+    """删除整门课。这是破坏性最大的操作，要按"从派生到本源"的顺序清。
+
+    ⚠️ 其中一个坑：conversations.course_id 只是普通整数列，**没有外键**，
+    所以删课程不会自动级联删会话，必须显式删。documents.course_id 有
+    ON DELETE CASCADE，chunks 会跟着走。
+    """
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail=f"课程 {course_id} 不存在")
+
+    # 1) 逐份课件清向量与磁盘文件（这些不进数据库，不会级联）
+    documents = db.scalars(select(Document).where(Document.course_id == course_id)).all()
+    for doc in documents:
+        vector_store.delete_document(doc.id)
+        for raw in (doc.stored_path, doc.converted_path):
+            if raw:
+                try:
+                    Path(raw).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    # 2) 会话：没有外键，得自己删；messages 有 ON DELETE CASCADE，跟着走
+    db.query(Conversation).filter(Conversation.course_id == course_id).delete(
+        synchronize_session=False
+    )
+
+    # 3) 课程本身（documents → chunks 由数据库级联）
+    db.delete(course)
+    db.commit()
+
+    # 4) 课程级 BM25 缓存
+    bm25_index.invalidate(course_id)
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

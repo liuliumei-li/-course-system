@@ -15,12 +15,16 @@
  */
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { askStream, listConversations, listMessages } from '@/api/chat'
+import { askStream, deleteConversation, listConversations, listMessages } from '@/api/chat'
 import type { Conversation, SourceRef } from '@/api/types'
 import VideoPlayer from '@/components/VideoPlayer.vue'
-import { formatLocation } from '@/utils/location'
+import {
+  formatLocation,
+  formatLocationShort,
+  shortDocName,
+} from '@/utils/location'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -28,6 +32,13 @@ interface ChatMessage {
   sources: SourceRef[]
   refused?: boolean
   latency?: number
+}
+
+/** 正文切片：普通文本段 或 一个引用标记 */
+interface ContentPart {
+  text: string
+  /** null 表示这是普通文本；数字表示第几个引用（1-based） */
+  ref: number | null
 }
 
 const route = useRoute()
@@ -119,6 +130,53 @@ function startNew() {
 /** 点击气泡：右栏切到这条消息的引用 */
 function selectMessage(index: number) {
   activeIndex.value = index
+}
+
+/**
+ * 把回答正文按 [n] 切成片段，让引用标记变成可点按钮。
+ *
+ * 为什么在渲染时切而不是存的时候切：流式回答是逐字到达的，
+ * "[1" 这种半截状态会短暂出现，只有渲染时切才能跟着增量自动重算。
+ * 编号超出 sources 长度时（模型偶尔会多写一个）按普通文本处理，不生成按钮。
+ */
+const CITATION_RE = /\[(\d+)\]/g
+
+function splitCitations(m: ChatMessage): ContentPart[] {
+  if (m.role !== 'assistant' || !m.sources.length) {
+    return [{ text: m.content, ref: null }]
+  }
+
+  const parts: ContentPart[] = []
+  let last = 0
+  CITATION_RE.lastIndex = 0
+  for (let match = CITATION_RE.exec(m.content); match; match = CITATION_RE.exec(m.content)) {
+    if (match.index > last) {
+      parts.push({ text: m.content.slice(last, match.index), ref: null })
+    }
+    const n = Number(match[1])
+    if (n >= 1 && n <= m.sources.length) {
+      parts.push({ text: match[0], ref: n })
+    } else {
+      parts.push({ text: match[0], ref: null })
+    }
+    last = match.index + match[0].length
+  }
+  if (last < m.content.length) {
+    parts.push({ text: m.content.slice(last), ref: null })
+  }
+  return parts.length ? parts : [{ text: m.content, ref: null }]
+}
+
+/** 鼠标悬停时提示这条引用是哪里的 */
+function citeTitle(m: ChatMessage, ref: number): string {
+  const s = m.sources[ref - 1]
+  return s ? `${s.doc_name} · ${formatLocation(s)}` : ''
+}
+
+/** 点正文里的 [n]：打开对应出处 */
+function openCitation(m: ChatMessage, ref: number) {
+  const s = m.sources[ref - 1]
+  if (s) openSource(s)
 }
 
 function openSource(source: SourceRef) {
@@ -223,6 +281,40 @@ function stop() {
   controller?.abort()
 }
 
+/**
+ * 删除一个会话。
+ *
+ * 如果删的正是当前打开的会话，要顺手把主区域清空回到"新对话"状态——
+ * 否则页面还显示着已经不存在了的对话，再提问会 404。
+ */
+async function removeConversation(c: Conversation) {
+  try {
+    await ElMessageBox.confirm(
+      `将删除会话「${c.title}」及其全部问答记录，不可恢复。`,
+      '删除会话',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+
+  try {
+    await deleteConversation(c.id)
+    if (conversationId.value === c.id) resetToNewChat()
+    await loadConversations()
+    ElMessage.success('已删除')
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  }
+}
+
+/** 回到"新对话"：清空消息、清空引用面板、取消当前会话绑定 */
+function resetToNewChat() {
+  conversationId.value = null
+  messages.value = []
+  activeIndex.value = null
+}
+
 function onEnter() {
   send()
 }
@@ -247,17 +339,28 @@ onUnmounted(() => controller?.abort())
       </button>
 
       <div class="conv-list">
-        <button
+        <div
           v-for="c in conversations"
           :key="c.id"
-          type="button"
-          class="conv-item"
+          class="conv-row"
           :class="{ active: c.id === conversationId }"
-          @click="openConversation(c.id)"
         >
-          <span class="conv-title">{{ c.title }}</span>
-          <span class="conv-time">{{ shortTime(c.created_at) }}</span>
-        </button>
+          <button type="button" class="conv-item" @click="openConversation(c.id)">
+            <span class="conv-title">{{ c.title }}</span>
+            <span class="conv-time">{{ shortTime(c.created_at) }}</span>
+          </button>
+          <!-- 删除入口：平时隐藏，悬停该行才出现，避免侧栏太吵 -->
+          <button
+            type="button"
+            class="conv-del"
+            title="删除这个会话"
+            @click.stop="removeConversation(c)"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+            </svg>
+          </button>
+        </div>
 
         <p v-if="conversations.length === 0" class="sidebar-empty">还没有对话记录</p>
       </div>
@@ -309,15 +412,29 @@ onUnmounted(() => controller?.abort())
             @click="m.sources.length && selectMessage(i)"
           >
             <div class="bubble">
+              <!-- 回答正文：把 [1][2] 拆成可点的引用标记，
+                   读到哪里想核对，直接点那个编号即可 -->
               <div class="content">
-                {{ m.content
-                }}<span
+                <template v-for="(part, pi) in splitCitations(m)" :key="pi">
+                  <button
+                    v-if="part.ref !== null"
+                    type="button"
+                    class="cite-inline"
+                    :title="citeTitle(m, part.ref)"
+                    @click.stop="openCitation(m, part.ref)"
+                  >
+                    {{ part.text }}
+                  </button>
+                  <span v-else>{{ part.text }}</span>
+                </template>
+                <span
                   v-if="m.role === 'assistant' && streaming && i === messages.length - 1"
                   class="caret"
                 />
               </div>
 
-              <!-- 出处只放小标签，详细列表在右栏 -->
+              <!-- 出处只放小标签，详细列表在右栏。
+                   标签里带上文档简称，否则五个「第21页」并排看不出是哪份课件。 -->
               <div v-if="m.sources.length" class="source-row">
                 <span class="source-label">出处</span>
                 <button
@@ -325,9 +442,10 @@ onUnmounted(() => controller?.abort())
                   :key="s.chunk_id"
                   type="button"
                   class="source-chip"
+                  :title="`《${s.doc_name}》${formatLocation(s)}`"
                   @click.stop="openSource(s)"
                 >
-                  [{{ idx + 1 }}] {{ formatLocation(s) }}
+                  [{{ idx + 1 }}] {{ shortDocName(s.doc_name) }} · {{ formatLocationShort(s) }}
                 </button>
               </div>
 
@@ -393,6 +511,11 @@ onUnmounted(() => controller?.abort())
               <span>{{ formatLocation(s) }}</span>
               <span class="score">{{ (s.score * 100).toFixed(0) }}%</span>
             </div>
+
+            <!-- 原文片段：回答到底依据了哪段话，用户可以自己判读 -->
+            <p v-if="s.text" class="citation-text">{{ s.text }}</p>
+            <p v-else class="citation-text muted">（历史消息未保存原文片段）</p>
+
             <!-- 相关度条：让"为什么引用这一页"变得可见 -->
             <div class="score-bar"><i :style="{ width: `${Math.min(s.score, 1) * 100}%` }" /></div>
           </button>
@@ -495,15 +618,55 @@ onUnmounted(() => controller?.abort())
   background: transparent;
   text-align: left;
   cursor: pointer;
+  flex: 1;
+  min-width: 0;
   transition: background-color var(--app-dur) var(--app-ease);
 }
 
-.conv-item:hover {
+/* 行容器负责 hover 高亮和"删除按钮出现在右侧" */
+.conv-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--app-r-sm);
+}
+
+.conv-row:hover {
   background: var(--app-surface-2);
 }
 
-.conv-item.active {
+.conv-row.active {
   background: var(--app-primary-weak);
+}
+
+/* 删除按钮：默认透明，悬停该行才显现，避免侧栏视觉噪音 */
+.conv-del {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--app-r-sm);
+  background: transparent;
+  color: var(--app-text-3);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--app-dur) var(--app-ease), color var(--app-dur) var(--app-ease);
+}
+
+.conv-row:hover .conv-del {
+  opacity: 1;
+}
+
+.conv-del:hover {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
 }
 
 .conv-title {
@@ -518,6 +681,11 @@ onUnmounted(() => controller?.abort())
 .conv-item.active .conv-title {
   color: var(--app-primary);
   font-weight: 500;
+}
+
+/* 悬停时给删除按钮让出位置，标题不至于被盖住 */
+.conv-row:hover .conv-title {
+  padding-right: 22px;
 }
 
 .conv-time {
@@ -690,12 +858,34 @@ onUnmounted(() => controller?.abort())
   color: var(--app-text-2);
   font-size: 12px;
   cursor: pointer;
+  /* 标签里现在有文档简称，别让它被挤成两行 */
+  white-space: nowrap;
   transition: all var(--app-dur) var(--app-ease);
 }
 
 .source-chip:hover {
   background: var(--app-primary-weak);
   color: var(--app-primary);
+}
+
+/* 正文里的 [n]：看起来像上标标记，点开就是对应出处 */
+.cite-inline {
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--app-primary);
+  font: inherit;
+  font-size: 0.86em;
+  vertical-align: super;
+  line-height: 0;
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background var(--app-dur) var(--app-ease);
+}
+
+.cite-inline:hover {
+  background: var(--app-primary-weak);
+  text-decoration: underline;
 }
 
 .refused {
@@ -963,6 +1153,25 @@ onUnmounted(() => controller?.abort())
 
 .score {
   color: var(--app-text-2);
+}
+
+/* 原文片段：默认三行，超出省略——面板要能一屏看到多条引用 */
+.citation-text {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--app-text-2);
+  text-align: left;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.citation-text.muted {
+  color: var(--app-text-3);
+  font-style: italic;
 }
 
 /* 相关度条：长度表示余弦相似度，暗色下也清晰 */

@@ -65,7 +65,14 @@ class Course(Base):
     # relationship 是"导航属性"，不产生数据库列：
     #   course.documents 拿到该课程下所有 Document 对象
     #   back_populates 与 Document.course 双向绑定，两边都可赋值
-    documents: Mapped[list["Document"]] = relationship(back_populates="course")
+    #
+    # passive_deletes=True 很关键：默认行为是 ORM 先把子行的外键置 NULL
+    # （UPDATE documents SET course_id=NULL），而这一列 NOT NULL，会直接炸。
+    # 加上它之后，ORM 不碰子行，交给数据库的 ON DELETE CASCADE 处理。
+    documents: Mapped[list["Document"]] = relationship(
+        back_populates="course",
+        passive_deletes=True,
+    )
 
 
 class Document(Base):

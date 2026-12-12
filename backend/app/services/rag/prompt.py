@@ -12,15 +12,21 @@ SYSTEM_PROMPT = """你是软件工程课程的助教，只依据给定的资料�
 5. 若提供了历史对话，它只用于理解代词和上下文；引用编号始终以本次资料片段为准。"""
 
 
-def _strip_prefix(text: str) -> str:
+def strip_location_prefix(text: str) -> str:
     """去掉首行的《文档名》第N页 / 《文档名》12:34 前缀。
 
     两种位置形式都要认：页码含"第…页"，时间含"分:秒"。
+    公开函数，因为引用面板也要用（它展示的是给模型看过的原文，
+    但不该把内部用的前缀一起展示）。
     """
     first, sep, rest = text.partition("\n")
     if sep and first.startswith("《") and ("第" in first or ":" in first):
         return rest
     return text
+
+
+# 兼容旧名字：模块内部和已有调用点都在用它
+_strip_prefix = strip_location_prefix
 
 
 def format_context(hits: list[dict[str, Any]]) -> str:
