@@ -31,7 +31,8 @@
 1. **登录 / 注册** —— 学生与教师两种角色，JWT 鉴权，未登录一律跳登录页
 2. 课程页 —— 教师：新建/发布/删除自己的课程；学生：选课、退课，只看**已发布且已选**的课程
 3. 课件库 —— 教师可拖拽上传 **PDF / PPTX / DOCX / MP4**，卡片显示状态（排队中 → 解析中 → 向量化中 → 已完成，含已等待秒数）、页数或时长、知识块数；学生只读
-4. 检索 —— 课程内检索知识点，返回片段 + 出处，点一条直接跳到对应页 / 时间点
+4. 检索 —— 课程内检索知识点，返回片段 + 出处，点一条直接跳到对应页 / 时间点；
+   支持**限定单份课件**（下拉选范围），结果区会标注「仅《xxx》」
 5. 对话页 —— 提问后**逐字流式**回答，带 `[1][2]` 引用与出处标签（可点、可看原文片段），无关问题拒答，支持多轮追问
 6. 出处跳转 —— 引用 PDF/PPT/DOCX 时打开内嵌查看器并翻到对应页；引用视频时**打开播放器并跳到那一秒**
 7. 会话侧栏 —— 学生只看自己的历史；教师可查看**自己课程下所有学生**的提问（只读），但只能删自己发起的会话
@@ -155,10 +156,14 @@ course_system/
 │  │  ├─ db/
 │  │  │  ├─ session.py             # engine / SessionLocal / Base / get_db / 外键 PRAGMA
 │  │  │  ├─ base.py                # 模型聚合入口
-│  │  │  └─ models.py              # 六张表：users/courses/documents/chunks/conversations/messages
+│  │  │  └─ models.py              # 七张表：users/courses/course_members/documents/chunks/conversations/messages
+│  │  ├─ core/
+│  │  │  ├─ config.py              # 全部配置项，从 .env 读取
+│  │  │  ├─ security.py            # 密码哈希（bcrypt）+ JWT 签发/校验
+│  │  │  └─ deps.py                # 认证依赖与权限判断（角色/课程归属/课件归属）
 │  │  ├─ api/
 │  │  │  ├─ router.py              # 路由汇总
-│  │  │  └─ routes/                # health / courses / documents / search / chat / conversations
+│  │  │  └─ routes/                # health / auth / courses / documents / search / chat / conversations / analytics
 │  │  ├─ schemas/                  # pydantic 请求响应模型，按领域拆分
 │  │  └─ services/
 │  │     ├─ parsing/pdf.py         # PDF → TextPage（保留页码）
@@ -177,7 +182,9 @@ course_system/
 │  ├─ scripts/                     # 一次性与诊断脚本（不属于产品代码）
 │  │  ├─ check_env.py              # 环境自检：库 / Ollama / DeepSeek
 │  │  ├─ check_db.py               # 表结构、索引、外键是否生效
+│  │  ├─ check_auth.py             # 权限自检：两个账号撞 33 条边界
 │  │  ├─ migrate_location.py       # 位置抽象的一次性迁移
+│  │  ├─ migrate_auth.py           # 建默认账号 + 给老数据补 owner/user
 │  │  ├─ try_index.py              # 单文档离线索引与检索验证
 │  │  ├─ try_stream.py             # 消费 SSE，打印首字延迟与事件顺序
 │  │  ├─ eval_retrieval.py         # 评测：Recall@K / MRR / 拒答率 / 按媒介分组
@@ -192,21 +199,25 @@ course_system/
 ├─ frontend/
 │  ├─ src/
 │  │  ├─ api/
-│  │  │  ├─ client.ts              # axios 实例 + 错误拦截
+│  │  │  ├─ client.ts              # axios 实例 + token 头 + 401 跳登录
 │  │  │  ├─ types.ts               # 与后端 schema 一一对应的类型
-│  │  │  ├─ course.ts              # 课程与文档列表
-│  │  │  ├─ document.ts            # 上传、查状态
+│  │  │  ├─ course.ts              # 课程/选课/发布开关
+│  │  │  ├─ document.ts            # 上传（含进度）、查状态
+│  │  │  ├─ search.ts              # 检索，支持限定单份课件
+│  │  │  ├─ analytics.ts           # 学情监控
 │  │  │  └─ chat.ts                # SSE 流式问答（fetch + ReadableStream）
-│  │  ├─ composables/theme.ts      # 暗色模式切换（localStorage + prefers-color-scheme）
+│  │  ├─ composables/
+│  │  │  ├─ auth.ts                # token 存取、登录态、withToken(给 iframe/video 用)
+│  │  │  └─ theme.ts               # 暗色模式切换（localStorage + prefers-color-scheme）
 │  │  ├─ components/VideoPlayer.vue # 视频播放器，支持从指定秒开始播
 │  │  ├─ utils/location.ts         # 位置格式化：「第 3 页」/「12:34」的唯一入口
 │  │  ├─ styles/tokens.css         # 设计令牌：颜色/间距/圆角/阴影/动效
 │  │  ├─ views/
-│  │  │  ├─ CoursesView.vue        # /courses           课程列表与新建
-│  │  │  ├─ DocumentsView.vue      # /courses/:id       课件库（卡片 + 预览 + 删除）
-│  │  │  ├─ ChatView.vue           # /courses/:id/chat  三栏对话（历史 / 对话流 / 引用）
-│  │  │  ├─ AnalyticsView.vue      # /courses/:id/analytics  学情监控（教师）
-│  │  │  └─ LoginView.vue          # /login             登录 / 注册
+│  │  │  ├─ LoginView.vue          # /login                     登录 / 注册
+│  │  │  ├─ CoursesView.vue        # /courses                   课程列表（课程名即入口）
+│  │  │  ├─ DocumentsView.vue      # /courses/:id               课件库 + 范围检索
+│  │  │  ├─ ChatView.vue           # /courses/:id/chat          三栏对话（历史 / 对话流 / 引用）
+│  │  │  └─ AnalyticsView.vue      # /courses/:id/analytics     学情监控（教师）
 │  │  ├─ router/index.ts
 │  │  ├─ App.vue  main.ts  styles/
 │  │  └─ env.d.ts
@@ -354,7 +365,7 @@ cd backend
 | GET | `/api/documents/{id}/file` | 预览文件：PDF 原样 / PPT&DOCX 给转换后的 PDF / 视频给 mp4；**支持 `?token=`** |
 | POST | `/api/documents/{id}/reindex` | 重建索引（教师） |
 | DELETE | `/api/documents/{id}` | 删除课件（教师，文件 + 知识块 + 向量） |
-| POST | `/api/search` | 纯检索，不生成回答 |
+| POST | `/api/search` | 纯检索，不生成回答；可选 `document_id` 限定单份课件 |
 | POST | `/api/chat` | 问答（非流式） |
 | POST | `/api/chat/stream` | 问答（SSE 流式） |
 | GET | `/api/conversations` | 会话列表（学生只看自己；教师需带 `course_id`） |
@@ -390,7 +401,14 @@ SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）�
 9. **重排分与余弦分分开用**：余弦分决定「是否拒答」（阈值 0.48 是按余弦校准的），
    重排分只决定「怎么排序」。混用会让拒答行为随重排开关漂移。
 10. **混合检索用 RRF 而不是分数相加**：余弦是 0–1、BM25 能到 30+，直接相加等于让 BM25 独裁。RRF 只看名次，天然免疫尺度差异；两路权重可配（实测 1:0.1 最优）。
-11. **前端不用 EventSource**：SSE 需要 POST 一个 JSON body，而 `EventSource` 只支持 GET。改为 `fetch` + `ReadableStream` 手工解析 SSE 帧（按 `\n\n` 切帧，`TextDecoder(stream: true)` 处理中文被切断的情况）。
+11. **权限判断集中在 `core/deps.py`**：路由只写 `Depends(require_teacher)` / `assert_course_access(...)`，
+    不在十几个 handler 里各写一句 `if role != 'teacher'`——那种写法加角色必漏。
+12. **课件预览接口额外接受 `?token=`**：`<iframe>` 和 `<video>` 由浏览器直接发请求，**带不了 Authorization 头**。
+    没有这个例外，一开鉴权课件预览和视频播放会全 401。代价是 token 进 URL（见「已知取舍」）。
+13. **按课件检索：过滤放打分之前**：`document_id` 参与构建候选掩码（`scores = np.where(allowed, scores, -1)`），
+    而不是"先取 top_k 再筛"。否则要么结果数目莫名变少，要么本该命中的块被别课件挤掉名额。
+    BM25 那一路同理，为此给 items 补了 `document_id` 字段（不再从 `chunk_id` 切字符串）。
+14. **前端不用 EventSource**：SSE 需要 POST 一个 JSON body，而 `EventSource` 只支持 GET。改为 `fetch` + `ReadableStream` 手工解析 SSE 帧（按 `\n\n` 切帧，`TextDecoder(stream: true)` 处理中文被切断的情况）。
 
 ---
 
@@ -460,3 +478,15 @@ M5 计划与 FAISS 做一次对比实验，作为「自实现 vs 工业库」的
 
 - 缓存键 = 源文件 mtime + (模型名 + 术语表) 哈希；参数一变自动失效，不会用到过期结果；
 - 效果：视频重建索引从 170 秒降到 1 秒。
+
+**JWT 存在 localStorage，预览接口用 `?token=` 传。**
+
+- 客户端无状态、不用建 session 表，刷新页面不掉登录；
+- 代价一：token 可被 XSS 读取（课程项目可接受，生产应改 httpOnly cookie）；
+- 代价二：`?token=` 会进浏览器历史与服务器日志。这是 `<iframe>` / `<video>` 无法自定义请求头逼出来的妥协，
+  生产环境应换成「后端签发短期一次性 URL」（有效期 1–5 分钟，且只能取单个文件）。
+
+**课程名作为唯一入口，右侧不再放「进入课程」按钮。**
+
+- 学习系统的通用约定是"点课程名进课程"，按钮和链接指向同一页纯属重复；
+- 代价：纯文本行的可发现性弱于按钮，所以给课程名加了主色 + 悬停下划线做补偿。
