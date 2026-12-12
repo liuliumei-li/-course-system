@@ -1,18 +1,49 @@
 <script setup lang="ts">
 /**
  * 应用外壳：顶栏 + 路由出口。
- * 保持"薄"——只放导航和主题开关，业务状态归各页面。
+ * 保持"薄"——只放导航、用户信息和主题开关，业务状态归各页面。
  */
-import { useRoute } from 'vue-router'
+import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 
+import { displayName, isLoggedIn, isTeacher, loadMe, logout } from '@/composables/auth'
 import { isDark, toggleTheme } from '@/composables/theme'
 
 const route = useRoute()
+const router = useRouter()
+const ready = ref(false)
+
+// 刷新页面后只有 token、没有用户信息，这里补拉一次
+onMounted(async () => {
+  try {
+    await loadMe()
+  } catch {
+    // token 失效由 axios 拦截器统一处理，这里不重复提示
+  } finally {
+    ready.value = true
+  }
+})
+
+async function onLogout() {
+  try {
+    await ElMessageBox.confirm('退出后需要重新登录，确定吗？', '退出登录', {
+      confirmButtonText: '退出',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  logout()
+  router.replace('/login')
+}
 </script>
 
 <template>
   <div class="app">
-    <header class="app-header">
+    <!-- 登录页不显示顶栏，否则会有一个"点了没反应"的导航 -->
+    <header v-if="isLoggedIn && route.name !== 'login'" class="app-header">
       <div class="brand">
         <!-- 一个小小的标识块，比纯文字更像产品 -->
         <span class="logo">课</span>
@@ -28,6 +59,15 @@ const route = useRoute()
           课程
         </router-link>
       </nav>
+
+      <!-- 用户信息 + 角色徽标：一眼看出当前是学生还是老师 -->
+      <div class="user">
+        <span class="role-tag" :class="isTeacher ? 'teacher' : 'student'">
+          {{ isTeacher ? '教师' : '学生' }}
+        </span>
+        <span class="user-name">{{ ready ? displayName : '' }}</span>
+        <button class="text-btn" @click="onLogout">退出</button>
+      </div>
 
       <button class="theme-btn" :title="isDark ? '切换到浅色' : '切换到深色'" @click="toggleTheme">
         <!-- 太阳 / 月亮，用内联 SVG 免得再引图标库 -->
@@ -145,6 +185,63 @@ const route = useRoute()
   background: var(--app-surface-2);
   color: var(--app-text);
   border-color: var(--app-border-strong);
+}
+
+/* ---- 用户区 ---- */
+.user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  margin-right: 8px;
+}
+
+.role-tag {
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.role-tag.teacher {
+  color: #b45309;
+  background: #fef3c7;
+}
+
+.role-tag.student {
+  color: #1d4ed8;
+  background: #dbeafe;
+}
+
+html.dark .role-tag.teacher {
+  color: #fcd34d;
+  background: rgba(180, 83, 9, 0.25);
+}
+
+html.dark .role-tag.student {
+  color: #93c5fd;
+  background: rgba(29, 78, 216, 0.25);
+}
+
+.user-name {
+  font-size: 13px;
+  color: var(--app-text-2);
+}
+
+.text-btn {
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--app-r-sm);
+  background: transparent;
+  color: var(--app-text-3);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all var(--app-dur) var(--app-ease);
+}
+
+.text-btn:hover {
+  background: var(--app-surface-2);
+  color: var(--el-color-danger);
 }
 
 .app-main {

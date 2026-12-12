@@ -14,14 +14,15 @@ from datetime import datetime
 # 用来存"引用快照"这种结构灵活、不需要按字段查询的数据。
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
-    Float,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -41,6 +42,8 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     # 只存哈希，永不存明文；长度留 128 是为兼容未来的 argon2/bcrypt 输出格式
     password_hash: Mapped[str] = mapped_column(String(128))
+    # 展示名：界面上显示"张老师"而不是登录名；可空，空则回退到 username
+    display_name: Mapped[str] = mapped_column(String(64), default="")
     role: Mapped[str] = mapped_column(String(16), default="student")  # student / teacher
     # default=datetime.now：由 Python 生成，统一使用本地时间。
     # 不用 server_default=func.now()：SQLite 的 CURRENT_TIMESTAMP 是 UTC，
@@ -60,6 +63,8 @@ class Course(Base):
     description: Mapped[str] = mapped_column(Text, default="")  # Text 不限制长度
     # owner_id 可空：允许"系统预置课程"没有创建者。不设 ondelete，删用户不该删课
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # 是否已发布。学生只能看到已发布的课程；老师先建草稿再发布
+    is_published: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     # relationship 是"导航属性"，不产生数据库列：
@@ -72,6 +77,31 @@ class Course(Base):
     documents: Mapped[list["Document"]] = relationship(
         back_populates="course",
         passive_deletes=True,
+    )
+
+
+class CourseMember(Base):
+    """选课关系。学生加入课程后，才能在该课程内检索与提问。
+
+    为什么用关联表而不是在 users 上存课程 id 数组：
+    关系库的一对多就该这么建模——能按课程查"有多少人"，
+    也能靠唯一约束天然防重复选课。
+    """
+
+    __tablename__ = "course_members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    # 同一个学生对同一门课只能有一条记录：靠数据库约束保证，不靠代码检查
+    __table_args__ = (
+        UniqueConstraint("user_id", "course_id", name="uq_course_member"),
     )
 
 

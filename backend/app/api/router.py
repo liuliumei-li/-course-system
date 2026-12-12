@@ -2,18 +2,33 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import chat, courses, documents, health, search, conversations
+from app.api.routes import (
+    analytics,
+    auth,
+    chat,
+    conversations,
+    courses,
+    documents,
+    health,
+    search,
+)
 
 api_router = APIRouter()
 
 # 系统
 api_router.include_router(health.router, tags=["system"])
 
+# 认证：注册 / 登录 / 当前用户（这三个不需要 token）
+api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
+
 # 课程：POST/GET /api/courses，POST /api/courses/{id}/documents
 api_router.include_router(courses.router, prefix="/courses", tags=["courses"])
 
 # 文档：GET /api/documents/{id}
 api_router.include_router(documents.router, prefix="/documents", tags=["documents"])
+
+# 学情监控：GET /api/courses/{id}/analytics（教师专属）
+api_router.include_router(analytics.router, prefix="/courses", tags=["analytics"])
 
 # 检索：POST /api/search
 api_router.include_router(search.router, prefix="/search", tags=["search"])

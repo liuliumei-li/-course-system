@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import Conversation, Message
+from app.core.deps import assert_course_access, get_current_user
+from app.db.models import Conversation, Course, Message, User
 from app.db.session import SessionLocal, get_db
 from app.schemas.chat import AskRequest, AskResponse, SourceRef
 from app.services.rag.chain import generate_answer, stream_answer
@@ -66,14 +67,42 @@ def _source_dict(hit: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _get_or_create_conversation(db: Session, payload: AskRequest) -> Conversation:
+def _assert_can_ask(db: Session, payload: AskRequest, user: User) -> None:
+    """提问前的门禁：必须先能访问这门课。
+
+    老师只能在自己课里提问，学生只能在自己选过的课里提问——
+    这一道检查同时挡住了"跨课程检索"。
+    """
+    course = db.get(Course, payload.course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail=f"课程 {payload.course_id} 不存在")
+    assert_course_access(course, user, db)
+
+
+def _get_or_create_conversation(
+    db: Session, payload: AskRequest, user: User
+) -> Conversation:
+    """拿到本次会话；新建时把 user_id 写死成当前用户。
+
+    为什么要校验历史会话的归属：否则学生 A 传一个别人的 conversation_id，
+    就能把自己的问题塞进 B 的对话里（还会读到 B 的历史）。
+    """
     if payload.conversation_id is not None:
         conversation = db.get(Conversation, payload.conversation_id)
         if conversation is None:
             raise HTTPException(status_code=404, detail=f"会话 {payload.conversation_id} 不存在")
+        if conversation.user_id != user.id:
+            # 老师看学生会话是"只读"的，不能往里写
+            raise HTTPException(status_code=403, detail="只能在自己创建的会话里提问")
+        if conversation.course_id != payload.course_id:
+            raise HTTPException(status_code=400, detail="会话与课程不匹配")
         return conversation
 
-    conversation = Conversation(course_id=payload.course_id, title=payload.query[:20])
+    conversation = Conversation(
+        course_id=payload.course_id,
+        user_id=user.id,
+        title=payload.query[:20],
+    )
     db.add(conversation)
     db.commit()
     db.refresh(conversation)
@@ -100,10 +129,15 @@ def _sse(event: str, data: dict[str, Any]) -> str:
 
 
 @router.post("", response_model=AskResponse, summary="基于课程资料问答（非流式）")
-def ask(payload: AskRequest, db: Session = Depends(get_db)) -> AskResponse:
+def ask(
+    payload: AskRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> AskResponse:
     started = time.perf_counter()
+    _assert_can_ask(db, payload, user)
 
-    conversation = _get_or_create_conversation(db, payload)
+    conversation = _get_or_create_conversation(db, payload, user)
     history = _load_history(db, conversation.id)   # 先取历史，再存本次问题
 
     hits = retrieve(payload.query, payload.course_id, settings.context_top_k, history=history)
@@ -141,15 +175,20 @@ def ask(payload: AskRequest, db: Session = Depends(get_db)) -> AskResponse:
 
 
 @router.post("/stream", summary="基于课程资料问答（SSE 流式）")
-def ask_stream(payload: AskRequest, db: Session = Depends(get_db)) -> StreamingResponse:
+def ask_stream(
+    payload: AskRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> StreamingResponse:
     """先做检索与拒答判定（同步、快），再返回一个流。
 
     顺序很重要：一次 SSE 响应一旦开始，HTTP 状态码就固定成 200 了，
     所以任何可能失败的事情（参数校验、会话不存在）都必须在 return 之前做完。
     """
     started = time.perf_counter()
+    _assert_can_ask(db, payload, user)
 
-    conversation = _get_or_create_conversation(db, payload)
+    conversation = _get_or_create_conversation(db, payload, user)
     history = _load_history(db, conversation.id)
 
     hits = retrieve(payload.query, payload.course_id, settings.context_top_k, history=history)

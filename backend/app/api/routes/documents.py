@@ -6,7 +6,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.db.models import Document
+from app.core.deps import (
+    assert_document_access,
+    assert_document_owner,
+    get_current_user,
+    get_current_user_flexible,
+    require_teacher,
+)
+from app.db.models import Document, User
 from app.db.session import get_db
 from app.schemas.document import DocumentOut
 from app.services import bm25_index, vector_store
@@ -32,10 +39,15 @@ def to_document_out(document: Document) -> DocumentOut:
 
 
 @router.get("/{document_id}", response_model=DocumentOut, summary="查询文档索引状态")
-def get_document(document_id: int, db: Session = Depends(get_db)) -> Document:
+def get_document(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Document:
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail=f"文档 {document_id} 不存在")
+    assert_document_access(document, user, db)
     return document
 
 
@@ -43,10 +55,13 @@ def get_document(document_id: int, db: Session = Depends(get_db)) -> Document:
     "/{document_id}/reindex",
     response_model=DocumentOut,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="重建索引（改了切块参数、或新装了 LibreOffice 之后用）",
+    summary="重建索引（教师；改了切块参数、或新装了 LibreOffice 之后用）",
 )
 def reindex_document(
-    document_id: int, background: BackgroundTasks, db: Session = Depends(get_db)
+    document_id: int,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_teacher),
 ) -> Document:
     """把文档打回 pending 并重新跑一遍索引。
 
@@ -58,6 +73,7 @@ def reindex_document(
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail=f"文档 {document_id} 不存在")
+    assert_document_owner(document, user, db)
 
     # 清掉上次的错误信息，否则前端会一直显示旧的失败原因
     document.status = "pending"
@@ -72,9 +88,13 @@ def reindex_document(
 @router.delete(
     "/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="删除文档（文件 + 知识块 + 向量一起清）",
+    summary="删除文档（教师；文件 + 知识块 + 向量一起清）",
 )
-def delete_document(document_id: int, db: Session = Depends(get_db)) -> Response:
+def delete_document(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_teacher),
+) -> Response:
     """删除一份课件，三个存储都要动，缺一个就会留下"幽灵数据"。
 
     顺序很重要：**先删向量，再删文件，最后删记录**。
@@ -86,6 +106,7 @@ def delete_document(document_id: int, db: Session = Depends(get_db)) -> Response
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail=f"文档 {document_id} 不存在")
+    assert_document_owner(document, user, db)
 
     course_id = document.course_id
 
@@ -112,8 +133,12 @@ def delete_document(document_id: int, db: Session = Depends(get_db)) -> Response
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/{document_id}/file", summary="读取原始 PDF（供前端内联预览）")
-def get_document_file(document_id: int, db: Session = Depends(get_db)) -> FileResponse:
+@router.get("/{document_id}/file", summary="读取原始文件（供 iframe / video 内联预览）")
+def get_document_file(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user_flexible),
+) -> FileResponse:
     """返回可在浏览器里直接预览的文件。
 
     三种情况：
@@ -130,6 +155,7 @@ def get_document_file(document_id: int, db: Session = Depends(get_db)) -> FileRe
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail=f"文档 {document_id} 不存在")
+    assert_document_access(document, user, db)
 
     media_type = document.media_type or "pdf"
 

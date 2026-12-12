@@ -16,6 +16,7 @@ import { searchDocuments } from '@/api/search'
 import type { Course, DocumentItem, DocumentStatus, SearchHit } from '@/api/types'
 import VideoPlayer from '@/components/VideoPlayer.vue'
 import { formatLocation, formatSeconds } from '@/utils/location'
+import { isTeacher, withToken } from '@/composables/auth'
 
 const route = useRoute()
 const router = useRouter()
@@ -154,15 +155,34 @@ function openHit(hit: SearchHit) {
   previewVisible.value = true
 }
 
-/** PDF 预览地址：带 #page 锚点，浏览器查看器会跳页 */
+/**
+ * PDF 预览地址：带 #page 锚点，浏览器查看器会跳页。
+ *
+ * 必须用 withToken 拼 query：iframe / video 由浏览器自己发请求，
+ * 带不了 Authorization 头，只能把 token 放 URL 里。
+ */
 const previewFileUrl = computed(() => {
   if (previewDocId.value === null) return ''
-  const base = `/api/documents/${previewDocId.value}/file`
+  const base = withToken(`/api/documents/${previewDocId.value}/file`)
   return previewKind.value === 'video' ? base : `${base}#page=${previewPage.value}&zoom=page-width`
 })
 
 /** 这些状态表示"后台还在干活"，需要继续轮询 */
 const ACTIVE_STATUS: DocumentStatus[] = ['pending', 'parsing', 'indexing']
+
+/**
+ * 是否至少有一份课件索引完成。
+ *
+ * 没有已索引的课件时，"开始问答"和"检索"一定是空转：
+ * 检索不到任何片段 → 每问一句都是拒答。与其让用户白问，
+ * 不如先禁用，并把"为什么"说清楚。
+ */
+const hasIndexed = computed(() => docs.value.some((d) => d.status === 'indexed'))
+
+/** 禁用按钮时给出的解释，按角色不同 */
+const noContentHint = computed(() =>
+  isTeacher ? '先上传课件，等索引完成后再提问' : '老师还没有上传课件',
+)
 
 /** 状态 → 中文 + 标签颜色。集中在一处，改文案只改这里 */
 const STATUS_META: Record<DocumentStatus, { text: string; type: 'info' | 'warning' | 'success' | 'danger' }> = {
@@ -336,21 +356,46 @@ onUnmounted(stopPolling)
       </div>
 
       <!-- ← 新增：跳到对话页。courseId 在模板里已自动解包成数字 -->
-      <el-button type="primary" @click="router.push(`/courses/${courseId}/chat`)">
-        开始问答
-      </el-button>
+      <div class="actions">
+        <!-- 学情监控是教师专属 -->
+        <el-button
+          v-if="isTeacher"
+          @click="router.push(`/courses/${courseId}/analytics`)"
+        >
+          学情监控
+        </el-button>
+        <!-- 没有已索引课件时禁用：否则每问一句都会被拒答 -->
+        <el-tooltip :disabled="hasIndexed" :content="noContentHint" placement="bottom">
+          <span>
+            <el-button
+              type="primary"
+              :disabled="!hasIndexed"
+              @click="router.push(`/courses/${courseId}/chat`)"
+            >
+              开始问答
+            </el-button>
+          </span>
+        </el-tooltip>
+      </div>
     </div>
 
     <!-- 知识检索：只查片段、不调大模型，约 150ms 返回 -->
     <div class="search-bar">
       <el-input
         v-model="searchQuery"
-        placeholder="在本科目中检索知识点，例如：用例图的元素、黑盒测试"
+        :placeholder="
+          hasIndexed
+            ? '在本科目中检索知识点，例如：用例图的元素、黑盒测试'
+            : noContentHint
+        "
+        :disabled="!hasIndexed"
         clearable
         @keyup.enter="doSearch"
       >
         <template #append>
-          <el-button :loading="searching" @click="doSearch">检索</el-button>
+          <el-button :loading="searching" :disabled="!hasIndexed" @click="doSearch">
+            检索
+          </el-button>
         </template>
       </el-input>
     </div>
@@ -381,8 +426,10 @@ onUnmounted(stopPolling)
       <el-empty v-if="!searchHits.length" description="没有匹配的片段，换个说法试试" />
     </section>
 
-    <!-- drag：支持拖拽；show-file-list=false：文件列表交给下面的表格显示 -->
+    <!-- drag：支持拖拽；show-file-list=false：文件列表交给下面的表格显示
+         只有教师能上传课件，学生看不到这个入口（后端也会返回 403） -->
     <el-upload
+      v-if="isTeacher"
       class="uploader"
       drag
       :show-file-list="false"
@@ -452,14 +499,22 @@ onUnmounted(stopPolling)
           <el-button link type="primary" @click="openPreview(doc)">
             {{ doc.media_type === 'video' ? '播放' : '查看' }}
           </el-button>
-          <el-button link type="danger" @click="handleDelete(doc)">删除</el-button>
+          <!-- 删除课件是教师专属；学生只读 -->
+          <el-button v-if="isTeacher" link type="danger" @click="handleDelete(doc)">
+            删除
+          </el-button>
         </footer>
       </article>
     </div>
 
+    <!-- 空状态要分角色：学生没有上传权限，提示"拖到上面"是错的 -->
     <el-empty
       v-if="!loading && docs.length === 0"
-      description="还没有资料，把 PDF / PPTX / DOCX / MP4 拖到上面试试"
+      :description="
+        isTeacher
+          ? '还没有课件，把 PDF / PPTX / DOCX / MP4 拖到上面试试'
+          : '老师还没有上传课件，等课件发布后这里就能查看和检索了'
+      "
     />
 
     <!-- 课件预览：视频用播放器，其余用浏览器内置 PDF 查看器 -->
@@ -492,6 +547,13 @@ onUnmounted(stopPolling)
   align-items: center;
   justify-content: space-between;
   margin-bottom: 16px;
+}
+
+/* 右上角可能有两个按钮（学情监控 + 开始问答），保持同一行不换行 */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* ---- 检索 ---- */

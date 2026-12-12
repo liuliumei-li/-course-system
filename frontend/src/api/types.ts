@@ -16,6 +16,8 @@ export interface Course {
   code: string
   /** 可能为空字符串，后端默认值就是 "" */
   description: string
+  /** 是否已发布：未发布的课程学生看不到、也不能选 */
+  is_published?: boolean
   /**
    * 时间统一用 string 而不是 Date。
    * 原因：JSON 里没有日期类型，axios 解析出来是字符串；
@@ -131,6 +133,53 @@ export interface SearchResult {
   /** 实际命中条数，可能少于请求的 top_k */
   total: number
   hits: SearchHit[]
+}
+
+/** 学情：高频词 */
+export interface AnalyticsKeyword {
+  word: string
+  count: number
+}
+
+/** 学情：一条学生提问 */
+export interface AnalyticsQuestion {
+  message_id: number
+  conversation_id: number
+  student: string
+  question: string
+  asked_at: string
+  /** true 表示这个问题被拒答了（资料里没有） */
+  refused: boolean
+}
+
+/** 学情：按天统计 */
+export interface AnalyticsDaily {
+  date: string
+  count: number
+}
+
+/** 学情监控整体数据。对应后端 AnalyticsOut。 */
+export interface CourseAnalytics {
+  course_id: number
+  course_name: string
+  student_count: number
+  conversation_count: number
+  question_count: number
+  refused_count: number
+  /** 0–1 */
+  refuse_rate: number
+  keywords: AnalyticsKeyword[]
+  recent_questions: AnalyticsQuestion[]
+  daily: AnalyticsDaily[]
+}
+
+/** 登录用户。对应后端 UserOut。 */
+export interface User {
+  id: number
+  username: string
+  role: 'student' | 'teacher'
+  display_name: string
+  created_at: string
 }
 
 /** 会话。对应后端 ConversationOut。 */export interface Conversation {

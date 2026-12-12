@@ -34,6 +34,20 @@ def main() -> None:
     do_upload = "--upload" in sys.argv
 
     with httpx.Client(base_url=BASE, timeout=TIMEOUT) as client:
+        # ---------- 0. 登录：鉴权上线后，所有业务接口都要 token ----------
+        # 用教师账号跑检查：只有教师能看课件、上传、删文档
+        try:
+            resp = client.post(
+                "/auth/login", json={"username": "teacher", "password": "teacher123"}
+            )
+            token = resp.json()["access_token"]
+            client.headers["Authorization"] = f"Bearer {token}"
+            record("0 登录", resp.status_code == 200, "teacher")
+        except Exception as exc:  # noqa: BLE001
+            record("0 登录", False, str(exc)[:60])
+            print("\n登录失败，后面的检查没有意义。请先运行 scripts/migrate_auth.py")
+            return
+
         # ---------- 1. 健康检查：库、Ollama、模型配置 ----------
         try:
             health = client.get("/health").json()

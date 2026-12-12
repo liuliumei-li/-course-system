@@ -46,3 +46,31 @@ export async function listDocuments(courseId: number): Promise<DocumentItem[]> {
 export async function deleteCourse(courseId: number): Promise<void> {
   await http.delete(`/courses/${courseId}`)
 }
+
+/** 学生可选但尚未选修的课程 */
+export async function listAvailable(): Promise<Course[]> {
+  const { data } = await http.get<Course[]>('/courses/available')
+  return data
+}
+
+/** 学生选课 */
+export async function enrollCourse(courseId: number): Promise<void> {
+  await http.post(`/courses/${courseId}/enroll`)
+}
+
+/** 学生退课 */
+export async function unenrollCourse(courseId: number): Promise<void> {
+  await http.delete(`/courses/${courseId}/enroll`)
+}
+
+/**
+ * 修改课程（教师）：改名、改简介、发布/取消发布。
+ * 只传要改的字段，其余保持不动。
+ */
+export async function updateCourse(
+  courseId: number,
+  payload: { name?: string; description?: string; is_published?: boolean },
+): Promise<Course> {
+  const { data } = await http.patch<Course>(`/courses/${courseId}`, payload)
+  return data
+}

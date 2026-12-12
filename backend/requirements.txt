@@ -36,6 +36,10 @@ faster-whisper==1.2.1 # 本地 ASR，CPU int8 约 15–25 秒/分钟音频
 onnxruntime==1.32.0   # 跑 BGE reranker 的 ONNX int8 模型（faster-whisper 也会装它）
 tokenizers==0.23.3    # 只做分词，不需要 transformers / torch（省 2.5GB）
 
+# ---- 认证 ----
+bcrypt==5.1.0         # 密码哈希（自带 salt、可调代价因子；不要用 SHA 存密码）
+PyJWT==2.15.1         # 签发/校验 JWT，纯 Python
+
 # 说明：曾使用 chromadb + langchain-chroma，但其 Rust SQLite 后端在本机
 # 安全策略下无法打开数据库（sqlx code 14），已改为 numpy 自实现并移除依赖。
 # 详见 README「已知取舍」。

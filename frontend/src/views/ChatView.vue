@@ -20,6 +20,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { askStream, deleteConversation, listConversations, listMessages } from '@/api/chat'
 import type { Conversation, SourceRef } from '@/api/types'
 import VideoPlayer from '@/components/VideoPlayer.vue'
+import { withToken } from '@/composables/auth'
 import {
   formatLocation,
   formatLocationShort,
@@ -209,13 +210,14 @@ function openSource(source: SourceRef) {
 /** PDF 的地址：带 #page 锚点，浏览器内置查看器会跳到对应页 */
 const previewPdfUrl = computed(() => {
   if (previewDocId.value === null) return ''
-  return `/api/documents/${previewDocId.value}/file#page=${previewPage.value}&zoom=page-width`
+  const base = withToken(`/api/documents/${previewDocId.value}/file`)
+  return `${base}#page=${previewPage.value}&zoom=page-width`
 })
 
 /** 视频的地址：不加锚点，由播放器自己 seek */
 const previewVideoUrl = computed(() => {
   if (previewDocId.value === null) return ''
-  return `/api/documents/${previewDocId.value}/file`
+  return withToken(`/api/documents/${previewDocId.value}/file`)
 })
 
 /** textarea 随内容长高，最多 160px，超出滚动 */
@@ -319,8 +321,13 @@ function onEnter() {
   send()
 }
 
-onMounted(() => {
-  loadConversations()
+onMounted(async () => {
+  await loadConversations()
+  // 从学情监控页点「查看」进来时带着 ?conversation=N，直接打开那条会话
+  const target = route.query.conversation
+  if (typeof target === 'string' && target) {
+    await openConversation(Number(target))
+  }
   nextTick(() => inputRef.value?.focus())
 })
 

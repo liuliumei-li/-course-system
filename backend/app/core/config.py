@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     api_prefix: str = "/api"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # ---- 认证 ----
+    # JWT 签名密钥。生产必须有强随机值，这里给个默认值只为让开发环境开箱能跑；
+    # 真实部署请在 .env 里覆盖（openssl rand -hex 32 生成）
+    jwt_secret: str = "dev-only-secret-change-me-in-env"
+    # token 有效期：课程项目取 7 天，避免演示中途掉线
+    jwt_expire_minutes: int = 60 * 24 * 7
+
     # ---- 存储 ----
     storage_dir: Path = BACKEND_DIR / "storage"
     upload_dir: Path = BACKEND_DIR / "storage" / "uploads"

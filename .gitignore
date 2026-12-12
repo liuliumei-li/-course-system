@@ -19,6 +19,9 @@ venv/
 storage/
 .tmp/
 .piptmp/
+# 依赖探测时下载的 wheel（曾经混进一个 120MB 的 torch）
+.pipcheck/
+*.whl
 
 # IDE
 .idea/

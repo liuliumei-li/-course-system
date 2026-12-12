@@ -28,13 +28,29 @@
 
 一条完整的链路，全部能在浏览器里操作：
 
-1. 课程页 —— 新建 / 查看课程
-2. 课件库 —— 拖拽上传 **PDF / PPTX / DOCX / MP4**，卡片显示状态（排队中 → 解析中 → 向量化中 → 已完成）、页数或时长、知识块数；可查看/播放、删除
-3. 对话页 —— 提问后**逐字流式**回答，带 `[1][2]` 引用与出处标签，无关问题拒答，支持多轮追问
-4. 出处跳转 —— 引用 PDF/PPT/DOCX 时打开内嵌查看器并翻到对应页；引用视频时**打开播放器并跳到那一秒**
-5. 会话侧栏 —— 列出历史会话，点一条翻出完整对话记录
+1. **登录 / 注册** —— 学生与教师两种角色，JWT 鉴权，未登录一律跳登录页
+2. 课程页 —— 教师：新建/发布/删除自己的课程；学生：选课、退课，只看**已发布且已选**的课程
+3. 课件库 —— 教师可拖拽上传 **PDF / PPTX / DOCX / MP4**，卡片显示状态（排队中 → 解析中 → 向量化中 → 已完成，含已等待秒数）、页数或时长、知识块数；学生只读
+4. 检索 —— 课程内检索知识点，返回片段 + 出处，点一条直接跳到对应页 / 时间点
+5. 对话页 —— 提问后**逐字流式**回答，带 `[1][2]` 引用与出处标签（可点、可看原文片段），无关问题拒答，支持多轮追问
+6. 出处跳转 —— 引用 PDF/PPT/DOCX 时打开内嵌查看器并翻到对应页；引用视频时**打开播放器并跳到那一秒**
+7. 会话侧栏 —— 学生只看自己的历史；教师可查看**自己课程下所有学生**的提问（只读），但只能删自己发起的会话
+8. **学情监控**（教师）—— 某门课的学生数、提问数、拒答率、高频提问词、按天趋势、最近提问列表（可直接跳进对应会话）
 
-还没做：登录鉴权（目前所有课程对所有人可见）、重排（rerank）、字幕文件导入。
+**权限矩阵**
+
+| 操作 | 学生 | 教师（自己的课） | 教师（别人的课） |
+|---|---|---|---|
+| 课程列表 | 只看到已选+已发布 | 自己名下全部（含草稿） | 不可见 |
+| 建 / 改 / 删课程 | 403 | ✅ | 403 |
+| 发布 / 取消发布 | 403 | ✅ | 403 |
+| 上传 / 删课件 | 403 | ✅ | 403 |
+| 检索 / 问答 | ✅（限已选课） | ✅ | 403 |
+| 看会话 | 仅自己的 | 该课下所有学生的 | 403 |
+| 删会话 | 仅自己发起的 | 仅自己发起的 | 403 |
+| 学情监控 | 403 | ✅ | 403 |
+
+还没做：字幕文件导入、移动端适配。
 
 已验证版本（Python 3.14.8 / Node 24.16）：FastAPI 0.166、SQLAlchemy 2.1.10、LangChain 1.5.3、langchain-core 1.9.3、langchain-openai 1.8.8、Vue 3.5、Vite 8.4、Element Plus 2.14。
 
@@ -188,7 +204,9 @@ course_system/
 │  │  ├─ views/
 │  │  │  ├─ CoursesView.vue        # /courses           课程列表与新建
 │  │  │  ├─ DocumentsView.vue      # /courses/:id       课件库（卡片 + 预览 + 删除）
-│  │  │  └─ ChatView.vue           # /courses/:id/chat  三栏对话（历史 / 对话流 / 引用）
+│  │  │  ├─ ChatView.vue           # /courses/:id/chat  三栏对话（历史 / 对话流 / 引用）
+│  │  │  ├─ AnalyticsView.vue      # /courses/:id/analytics  学情监控（教师）
+│  │  │  └─ LoginView.vue          # /login             登录 / 注册
 │  │  ├─ router/index.ts
 │  │  ├─ App.vue  main.ts  styles/
 │  │  └─ env.d.ts
@@ -234,11 +252,16 @@ soffice --version
 
 ```powershell
 cd backend
-copy .env.example .env        # 然后编辑 .env，填入 LLM_API_KEY
+copy .env.example .env        # 然后编辑 .env：填 LLM_API_KEY，并把 JWT_SECRET 换成随机值
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe scripts\check_env.py    # 三项都应为 PASS
+.\.venv\Scripts\python.exe scripts\check_env.py       # 三项都应为 PASS
+.\.venv\Scripts\python.exe scripts\migrate_auth.py     # 建默认账号 + 绑定老数据归属
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
+
+> `migrate_auth.py` 只跑一次，但**不能不跑**：鉴权依赖 `courses.owner_id` 与
+> `conversations.user_id`，这两个字段为空时权限判断会全部落空。
+> 它会创建两个演示账号（见下），并把已有课程/会话绑定到它们名下。
 
 看到 `Application startup complete.` 才算起来。
 
@@ -253,17 +276,36 @@ npm install
 npm run dev
 ```
 
-打开 <http://localhost:5173> ，会自动跳到课程页。
+打开 <http://localhost:5173> ，会自动跳到登录页。
 
 > 用 `localhost:5173` 访问；Vite 8 默认只监听 `localhost`（IPv6 `::1`），用 `127.0.0.1:5173` 可能连不上。
 
+**演示账号**（由 `migrate_auth.py` 创建）：
+
+| 角色 | 用户名 | 密码 |
+|---|---|---|
+| 教师 | `teacher` | `teacher123` |
+| 学生 | `student` | `student123` |
+
+登录页底部有「演示账号」快捷按钮，点一下就填好，不用手打。
+
 ### 3. 第一次使用（全部在浏览器里）
 
-1. **建课程** —— 课程页点「新建课程」，填「软件工程 / SE2026」
-2. **传课件** —— 点该课程的「资料」，把 PDF / PPTX / DOCX / MP4 拖进虚线框；卡片会显示「排队中 → 解析中 → 向量化中 → 已完成」，全程自动刷新
-3. **提问** —— 点「开始问答」，输入问题；回答逐字出现，下方列出 `[1][2]` 对应的文档与位置
-4. **看出处** —— 点引用：PDF/PPT/DOCX 打开内嵌查看器并翻到该页；**视频打开播放器并跳到该秒**
-5. **翻历史** —— 左侧侧栏列出所有会话，点一条即可回看
+**教师视角：**
+
+1. **登录** —— 用 `teacher` 登录
+2. **建课程** —— 课程页点「新建课程」，填「软件工程 / SE2026」
+3. **传课件** —— 点该课程的「资料」，把 PDF / PPTX / DOCX / MP4 拖进虚线框；卡片会显示「排队中 → 解析中 · 12s → 向量化中 → 已完成」，全程自动刷新
+4. **提问** —— 点「开始问答」，输入问题；回答逐字出现，下方列出 `[1][2]` 对应的文档与位置
+5. **看出处** —— 点引用：PDF/PPT/DOCX 打开内嵌查看器并翻到该页；**视频打开播放器并跳到该秒**
+6. **看学情** —— 对话页左栏能看到自己课程下所有学生的提问记录（只读，不能删别人的）
+
+**学生视角：**
+
+1. **登录** —— 用 `student` 登录，或在登录页切到「注册」自己建一个学生号
+2. **选课** —— 课程页底部「可选的课程」里点「加入课程」
+3. **检索 / 提问** —— 只能在自己选的课程里检索与提问，跨课程检索会被 403 挡住
+4. **翻历史** —— 左栏只显示自己的会话
 
 > 需要调试接口时，`/docs` 仍然可用：<http://127.0.0.1:8000/docs>。离线验证索引链路可以用
 > `python scripts/try_index.py "storage/samples/xxx.pdf"`，流式验证用
@@ -295,19 +337,36 @@ cd backend
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/health` | 健康检查（库 / Ollama / 模型配置） |
-| POST / GET | `/api/courses` | 新建 / 列出课程 |
-| POST | `/api/courses/{id}/documents` | 上传课件并触发后台索引（202） |
+| GET | `/api/health` | 健康检查（库 / Ollama / 模型配置），**不需要登录** |
+| POST | `/api/auth/register` | 注册（可选 student / teacher），返回 token |
+| POST | `/api/auth/login` | 登录，返回 token |
+| GET | `/api/auth/me` | 当前用户（前端刷新后恢复登录态） |
+| POST / GET | `/api/courses` | 新建（教师，默认**未发布**）/ 列出（按角色过滤） |
+| PATCH | `/api/courses/{id}` | 改名 / 改简介 / 发布开关（教师） |
+| GET | `/api/courses/available` | 学生可选但未选的课程（只含已发布） |
+| GET | `/api/courses/{id}/analytics` | 学情监控：提问数、拒答率、高频词、趋势（教师） |
+| POST / DELETE | `/api/courses/{id}/enroll` | 学生选课 / 退课 |
+| GET | `/api/courses/{id}/members` | 选课名单（教师） |
+| POST | `/api/courses/{id}/documents` | 上传课件并触发后台索引（教师，202） |
 | GET | `/api/courses/{id}/documents` | 课程下的课件列表与索引状态 |
+| DELETE | `/api/courses/{id}` | 删除课程（教师，连带课件/向量/会话） |
 | GET | `/api/documents/{id}` | 单文档状态（前端轮询） |
-| GET | `/api/documents/{id}/file` | 预览文件：PDF 原样 / PPT&DOCX 给转换后的 PDF / 视频给 mp4 |
-| POST | `/api/documents/{id}/reindex` | 重建索引（改了切块参数、后装了 LibreOffice 时用） |
-| DELETE | `/api/documents/{id}` | 删除课件（文件 + 知识块 + 向量一并清理） |
+| GET | `/api/documents/{id}/file` | 预览文件：PDF 原样 / PPT&DOCX 给转换后的 PDF / 视频给 mp4；**支持 `?token=`** |
+| POST | `/api/documents/{id}/reindex` | 重建索引（教师） |
+| DELETE | `/api/documents/{id}` | 删除课件（教师，文件 + 知识块 + 向量） |
 | POST | `/api/search` | 纯检索，不生成回答 |
 | POST | `/api/chat` | 问答（非流式） |
 | POST | `/api/chat/stream` | 问答（SSE 流式） |
-| GET | `/api/conversations` | 会话列表 |
+| GET | `/api/conversations` | 会话列表（学生只看自己；教师需带 `course_id`） |
 | GET | `/api/conversations/{id}/messages` | 会话消息明细 |
+| DELETE | `/api/conversations/{id}` | 删除会话（只能删自己发起的） |
+
+鉴权方式：除 `/api/health` 与 `/api/auth/*` 外，所有接口都需要
+`Authorization: Bearer <token>`。
+
+**一个例外**：`/api/documents/{id}/file` 还接受 `?token=` 查询参数——
+因为 `<iframe>` 和 `<video>` 由浏览器直接发请求，带不了自定义头。
+没有这个例外，一开鉴权课件预览和视频播放就全 401。
 
 SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）→ `done`（message_id / latency / refused）。
 
@@ -348,6 +407,7 @@ SSE 事件格式：`sources`（引用）→ `delta`（正文增量，多条）�
    Invoke-RestMethod -Uri ... -Method Post -Body $bytes -ContentType "application/json; charset=utf-8"
    ```
 7. **Git 推送失败先查代理**：`git config --get http.proxy` 如果指向一个没启动的本地端口，会报 `Failed to connect ... via 127.0.0.1`。要么启动代理软件，要么用 `git -c http.proxy= push` 跳过代理直连。
+8. **路由顺序会咬人**：`/courses/available` 必须定义在 `/courses/{course_id}` **之前**，否则 `"available"` 会被当成 `course_id` 去解析整数，直接 422。
 
 ---
 
