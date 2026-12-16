@@ -1,7 +1,7 @@
 """数据库连接与会话。
 
-M0 阶段用 SQLite + create_all 快速起步；M1 引入 Alembic 后，
-把 init_db() 里的 create_all 换成迁移脚本（见 docs/项目路线图.md）。
+用 SQLite + create_all 起步（当前仍是这个方案，见 docs/技术说明.md §6）；
+以后上 Alembic 时，把 init_db() 里的 create_all 换成迁移脚本。
 """
 
 from collections.abc import Iterator
