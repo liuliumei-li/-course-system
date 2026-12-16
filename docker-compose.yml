@@ -1,0 +1,67 @@
+# 一键起整套系统：backend（API）+ frontend（页面）
+#
+# Ollama 不放在 compose 里：官方镜像 3.4GB，本机又已经装了 Ollama 且拉过模型。
+# 直接让容器连宿主机的 Ollama，省 3.4GB 下载。
+#
+# 前提：宿主机 Ollama 要以 OLLAMA_HOST=0.0.0.0 启动（见 README「Docker 部署」），
+# 否则它只监听 127.0.0.1，容器从虚拟网卡连不进来。
+#
+# 用法：
+#   docker compose build                 # 首次构建 10–20 分钟
+#   docker compose up -d                 # 后台启动
+#   docker compose exec backend python scripts/migrate_auth.py
+#   浏览器打开 http://localhost:8080
+#
+# 为什么模型和数据都挂卷：
+#   1. ASR + reranker 权重共约 730MB，进镜像会让每次构建都重传；
+#   2. SQLite / 向量文件是运行时数据，重建镜像不该丢；
+#   3. 挂载后**宿主机已有的 730MB 模型会被容器直接复用**，不用重新下载。
+
+services:
+  # ---------- 后端 API ----------
+  backend:
+    build:
+      context: ./backend
+    container_name: cs-backend
+    env_file:
+      - ./backend/.env
+    environment:
+      # host.docker.internal 是 Docker Desktop 提供的"宿主机"别名
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      # 明确指向挂载点，避免以后改默认路径时静默丢数据
+      STORAGE_DIR: /app/storage
+      UPLOAD_DIR: /app/storage/uploads
+      HF_HOME: /app/storage/models
+      HF_HUB_DISABLE_XET: "1"
+    volumes:
+      - ./backend/storage:/app/storage
+    ports:
+      # 宿主机 8001 → 容器 8000。
+      # 用 8001 是为了避开本机开发时占用的 8000；
+      # 前端 nginx 走容器内网直连 backend:8000，不依赖这个映射。
+      - "8001:8000"
+    # Linux 上 host.docker.internal 需要显式映射；Docker Desktop 自带，写了也无害
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health').read()"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    restart: unless-stopped
+
+  # ---------- 前端 ----------
+  frontend:
+    build:
+      context: ./frontend
+    container_name: cs-frontend
+    ports:
+      # 宿主机 8080 → 容器 80，避免和本机 Vite 的 5173 冲突
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

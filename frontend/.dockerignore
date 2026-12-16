@@ -1,0 +1,7 @@
+# node_modules 有几万个文件，送进构建上下文会让 docker build 卡在
+# "sending build context" 很久；而且 Windows 版的 esbuild 二进制在 Linux 里跑不了
+node_modules/
+dist/
+.vite/
+*.local
+.DS_Store

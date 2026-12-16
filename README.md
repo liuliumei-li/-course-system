@@ -330,7 +330,7 @@ cd backend
 .\.venv\Scripts\python.exe scripts\demo_check.py --upload   # 额外测上传+索引
 ```
 
-7 项分别覆盖健康检查、课程、索引状态、检索、问答、拒答，任何一项 FAIL 都说明现场会翻车。
+8 项分别覆盖登录、健康检查、课程、索引状态、检索、问答、拒答，任何一项 FAIL 都说明现场会翻车。
 
 ### 5. 复现评测结果
 
@@ -340,6 +340,73 @@ cd backend
 
 # 只看 PDF、对比不同检索模式（需要先把非 PDF 课件挪走，否则语料不同）
 .\.venv\Scripts\python.exe scripts\eval_retrieval.py 5 vector
+```
+
+### 6. Docker 部署（可选）
+
+**前置三样**：
+
+1. Docker Desktop（已启动，左下角 `Engine running`）
+2. **本机已安装 Ollama**，并拉过向量模型：
+   ```powershell
+   ollama pull qwen3-embedding:0.6b
+   ```
+3. `backend/.env` 里填了 `LLM_API_KEY`
+
+> 为什么 Ollama 不在容器里：官方镜像 **3.4GB**（内含 GPU 运行库），而本机已经装好了。
+> 直接复用宿主机，省掉一次 3.4GB 下载。代价是 Ollama 必须把监听地址设成 `0.0.0.0`。
+
+**步骤**：
+
+```powershell
+# 1. 让 Ollama 监听所有网卡（容器要从虚拟网卡连进来；默认只听 127.0.0.1）
+$env:OLLAMA_HOST = "0.0.0.0"
+ollama serve                  # 这个窗口保持开着
+
+# 2. 构建镜像（首次 10–20 分钟，LibreOffice + 依赖）
+cd D:\26qiu_Software_Engineering\course_system
+docker compose build
+
+# 3. 启动（只有 backend + frontend 两个容器）
+docker compose up -d
+docker compose ps
+
+# 4. 建演示账号（幂等：已存在会跳过）
+docker compose exec backend python scripts/migrate_auth.py
+
+# 5. 验证
+curl.exe http://localhost:8001/api/health     # 期望 "ollama":"up"
+start http://localhost:8080                  # teacher / teacher123
+```
+
+**端口**：
+
+| 服务 | 宿主端口 | 说明 |
+|---|---|---|
+| 前端（nginx） | **8080** | 页面入口，`/api` 反向代理到 backend |
+| 后端（uvicorn） | **8001** | 接口文档 <http://localhost:8001/docs>；用 8001 避开本机开发的 8000 |
+| Ollama | 11434 | 宿主机上的服务，容器通过 `host.docker.internal:11434` 访问 |
+
+**数据是挂载的**：`./backend/storage` ↔ 容器 `/app/storage`。所以本机已有的课件、账号、
+730MB 的 ASR/reranker 模型容器直接复用，不会重新下载。
+
+> ⚠️ 容器与本机开发后端共用同一个 SQLite 文件。**不要同时运行两边**（会争抢写锁）；
+> 切换时先 `docker compose down` 或关掉本机 uvicorn。
+
+**三个容易踩的点**：
+
+1. **Ollama 必须监听 0.0.0.0**：容器写 `127.0.0.1` 访问的是它自己，会报 `Connection refused`。
+   `docker compose logs backend` 里能看到。
+2. **镜像拉不动**：Docker Desktop → Settings → Docker Engine 配
+   `"registry-mirrors": ["https://docker.1panel.live", "https://hub.rat.dev"]`（实测可用）。
+   pip / npm 的国内源已写进 Dockerfile，可用 `--build-arg` 覆盖。
+3. **中文字体**：后端镜像装了 `fonts-noto-cjk`。不装的话 PPTX/DOCX 转出的 PDF 中文全是方框，
+   而解析、检索都正常——只有预览坏，极难排查。
+
+**停止**：
+
+```powershell
+docker compose down           # 停容器（数据在卷里，不会丢）
 ```
 
 ---
