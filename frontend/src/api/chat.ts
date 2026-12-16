@@ -7,6 +7,7 @@
  */
 
 import { http } from './client'
+import { clearToken, getToken } from '@/composables/auth'
 import type { Conversation, Message, SourceRef } from './types'
 
 export interface StreamHandlers {
@@ -35,12 +36,27 @@ export async function askStream(
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
+  const token = getToken()
   const resp = await fetch('/api/chat/stream', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      // 这条不走 axios 拦截器，必须手动带 token——漏了就 401 未登录
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify(payload),
     signal,
   })
+
+  // 同理：axios 的 401 拦截器管不到 fetch，这里补一份
+  if (resp.status === 401) {
+    clearToken()
+    const current = `${window.location.pathname}${window.location.search}`
+    if (!current.startsWith('/login')) {
+      window.location.assign(`/login?redirect=${encodeURIComponent(current)}`)
+    }
+    throw new Error('登录已过期，请重新登录')
+  }
 
   if (!resp.ok || !resp.body) {
     // 流式接口一旦开始返回 200 就没法再改状态码，所以错误都在响应头阶段暴露
