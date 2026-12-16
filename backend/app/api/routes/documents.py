@@ -13,6 +13,7 @@ from app.core.deps import (
     get_current_user_flexible,
     require_teacher,
 )
+from app.core.paths import resolve_storage_path
 from app.db.models import Document, User
 from app.db.session import get_db
 from app.schemas.document import DocumentOut
@@ -116,7 +117,7 @@ def delete_document(
     # 2) 磁盘文件：原文件 + 转换出来的预览 PDF
     for raw in (document.stored_path, document.converted_path):
         if raw:
-            path = Path(raw)
+            path = resolve_storage_path(raw)
             try:
                 path.unlink(missing_ok=True)
             except OSError:
@@ -162,7 +163,7 @@ def get_document_file(
     if media_type == "video":
         # 视频直接返回原文件：<video> 标签靠 Range 请求拖动进度条，
         # FileResponse 会自动处理 206 Partial Content。
-        path = Path(document.stored_path)
+        path = resolve_storage_path(document.stored_path)
         if not path.exists():
             raise HTTPException(status_code=410, detail=f"文件已丢失：{document.filename}")
         return FileResponse(
@@ -172,7 +173,7 @@ def get_document_file(
             content_disposition_type="inline",
         )
 
-    converted = Path(document.converted_path) if document.converted_path else None
+    converted = resolve_storage_path(document.converted_path) if document.converted_path else None
 
     if converted is not None and converted.exists():
         # 有转换产物就优先用它：PPT/DOCX 也能像 PDF 一样翻页
@@ -184,7 +185,7 @@ def get_document_file(
         )
 
     if media_type == "pdf":
-        path = Path(document.stored_path)
+        path = resolve_storage_path(document.stored_path)
         if not path.exists():
             raise HTTPException(status_code=410, detail=f"文件已丢失：{document.filename}")
         return FileResponse(

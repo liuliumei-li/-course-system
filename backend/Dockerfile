@@ -34,6 +34,8 @@ RUN pip install --index-url "$PIP_INDEX_URL" -r requirements.txt
 COPY app ./app
 COPY scripts ./scripts
 COPY eval ./eval
+# 演示数据（约 15MB）：容器里也能执行 scripts/load_demo.py
+COPY demo_data ./demo_data
 
 # 模型与数据都放 /app/storage，由 compose 挂卷持久化（宿主机已有 730MB 模型，直接复用）
 ENV HF_HOME=/app/storage/models

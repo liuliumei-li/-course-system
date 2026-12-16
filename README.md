@@ -17,16 +17,20 @@
 $env:OLLAMA_HOST = "0.0.0.0"
 ollama serve
 
-# 2. 构建并启动（首次 10–20 分钟）
+# 2. 构建（首次 10–20 分钟）
 cd D:\26qiu_Software_Engineering\course_system
 docker compose build
-docker compose up -d
 
-# 3. 建演示账号
-docker compose exec backend python scripts/migrate_auth.py
+# 3. 装载演示数据（1 门课 / 6 份课件 / 向量已算好，免上传免索引）
+docker compose run --rm backend python scripts/load_demo.py
+
+# 4. 启动
+docker compose up -d
 ```
 
 打开 **<http://localhost:8080>**。
+
+> 想从空库开始？跳过第 3 步，启动后跑 `docker compose exec backend python scripts/migrate_auth.py` 建账号，课程和课件自己建、自己传。
 
 ### 方式二：本机直接跑
 
@@ -38,6 +42,10 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 copy .env.example .env        # 填 LLM_API_KEY，并把 JWT_SECRET 换成随机值
+
+# 装载演示数据（可选，但推荐）：免上传、免索引
+.\.venv\Scripts\python.exe scripts\load_demo.py
+
 cd ..\frontend
 npm install
 
@@ -60,6 +68,21 @@ npm run dev
 | 学生 | `student` | `student123` |
 
 登录页底部有快捷按钮，点一下就填好。
+
+### 演示数据
+
+仓库自带 `backend/demo_data/`（约 15MB），由 `scripts/load_demo.py` 装进 `storage/`：
+
+- 1 门课「软件工程 SE2026」+ **6 份课件**（3 份 PDF、PPTX、DOCX、6 分钟 UML 视频）
+- **171 个知识块，向量与视频转写都已算好**
+- 1 条示例会话（2 轮问答，带引用）
+- 上面两个账号，学生已选课
+
+装载后**不用上传课件、不用重跑索引**，直接检索和问答即可（提问时仍需要本机 Ollama 算问题的向量）。
+
+如果 `storage/` 里已经有数据，脚本会停下不覆盖；确实要覆盖加 `--force`（会先备份到 `storage/.backup-时间戳/`）。
+
+> 演示视频压到 480p（6MB，原 38MB）以控制仓库体积，时间戳不受影响。
 
 ---
 

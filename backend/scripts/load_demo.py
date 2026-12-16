@@ -1,0 +1,97 @@
+"""把仓库自带的演示数据装进 storage/。
+
+演示数据在 `backend/demo_data/`：
+  - course_system.db       已清理过的数据库（2 个账号 / 1 门课 / 6 份课件 / 171 个知识块 / 1 条会话）
+  - vectors.npz + vectors_meta.json   已算好的向量
+  - uploads/1/             课件原文件 + 预览 PDF + 视频转写缓存
+
+加载后不用重新上传课件、不用重新跑 embedding，直接就能检索和问答
+（向量是随仓库带过来的；本机仍需要 Ollama 来算"问题的向量"）。
+
+用法（在 backend 目录，或 Docker 里）：
+    python scripts/load_demo.py
+    python scripts/load_demo.py --force     # 覆盖已有数据（会先备份到 storage/.backup-*）
+
+注意：backend 正在运行时会占着 SQLite 文件，先停掉再装（见 README 快速开始）。
+"""
+
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.core.config import get_settings
+
+DEMO_DIR = Path(__file__).resolve().parents[1] / "demo_data"
+
+
+def _existing_data(storage: Path) -> bool:
+    """storage 里是否已经有"自己的数据"（有课程或账号）。"""
+    db = storage / "course_system.db"
+    if not db.exists():
+        return False
+    import sqlite3
+
+    try:
+        conn = sqlite3.connect(db)
+        n = conn.execute("select count(*) from users").fetchone()[0]
+        conn.close()
+        return n > 0
+    except sqlite3.Error:
+        return True
+
+
+def main() -> None:
+    force = "--force" in sys.argv
+
+    if not (DEMO_DIR / "course_system.db").exists():
+        print(f"找不到演示数据：{DEMO_DIR}")
+        raise SystemExit(1)
+
+    settings = get_settings()
+    storage: Path = settings.storage_dir
+    storage.mkdir(parents=True, exist_ok=True)
+
+    if _existing_data(storage) and not force:
+        print("storage 里已经有数据了，为免覆盖先停下。")
+        print("  - 想保留自己的数据：什么都不用做，你本来就不需要演示数据")
+        print("  - 确实要覆盖：加 --force（会先把现有数据备份到 storage/.backup-时间戳/）")
+        raise SystemExit(1)
+
+    # 覆盖前备份：数据库、向量、上传文件（模型目录很大，不备份）
+    if force and _existing_data(storage):
+        backup = storage / f".backup-{datetime.now():%Y%m%d-%H%M%S}"
+        backup.mkdir(parents=True, exist_ok=True)
+        for name in ("course_system.db", "vectors.npz", "vectors_meta.json"):
+            src = storage / name
+            if src.exists():
+                shutil.copy2(src, backup / name)
+        if (storage / "uploads").exists():
+            shutil.copytree(storage / "uploads", backup / "uploads", dirs_exist_ok=True)
+        print(f"已备份现有数据到 {backup}")
+
+    # 复制演示数据（uploads 合并复制，不删既有文件）
+    for name in ("course_system.db", "vectors.npz", "vectors_meta.json"):
+        shutil.copy2(DEMO_DIR / name, storage / name)
+    if (DEMO_DIR / "uploads").exists():
+        shutil.copytree(DEMO_DIR / "uploads", storage / "uploads", dirs_exist_ok=True)
+
+    # 汇报装了什么
+    import sqlite3
+
+    conn = sqlite3.connect(storage / "course_system.db")
+    course = conn.execute("select name, code from courses").fetchone()
+    print(f"演示数据已装载到 {storage}")
+    print(f"  课程：{course[0]}（{course[1]}）")
+    print(f"  课件：{conn.execute('select count(*) from documents').fetchone()[0]} 份")
+    print(f"  知识块：{conn.execute('select count(*) from chunks').fetchone()[0]} 个")
+    print(f"  账号：teacher / teacher123（教师）、student / student123（学生）")
+    conn.close()
+    print("如果后端正在运行，请重启后再使用（它可能还连着旧数据库文件）。")
+
+
+if __name__ == "__main__":
+    main()

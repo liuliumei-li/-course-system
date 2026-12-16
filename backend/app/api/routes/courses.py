@@ -32,6 +32,7 @@ from app.core.deps import (
 )
 from app.db.models import Conversation, Course, CourseMember, Document, User
 from app.db.session import get_db
+from app.core.paths import resolve_storage_path, to_storage_relative
 from app.schemas.course import CourseCreate, CourseOut, CourseUpdate
 from app.schemas.document import DocumentOut
 from app.services import bm25_index, vector_store
@@ -252,7 +253,7 @@ def delete_course(
         for raw in (doc.stored_path, doc.converted_path):
             if raw:
                 try:
-                    Path(raw).unlink(missing_ok=True)
+                    resolve_storage_path(raw).unlink(missing_ok=True)
                 except OSError:
                     pass
 
@@ -306,7 +307,8 @@ def upload_document(
     document = Document(
         course_id=course_id,
         filename=file.filename or stored_path.name,  # 展示名保留用户原文件名
-        stored_path=str(stored_path),
+        # 存相对 storage 的路径：绝对路径换机器 / 进容器后都找不到文件
+        stored_path=to_storage_relative(stored_path),
         file_type=ALLOWED_SUFFIX[suffix],
         media_type=ALLOWED_SUFFIX[suffix],           # 与 file_type 同值，独立字段便于以后分化
         status="pending",

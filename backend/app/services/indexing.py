@@ -11,6 +11,7 @@
 from datetime import datetime
 from app.services import bm25_index, vector_store
 from app.core.config import get_settings
+from app.core.paths import resolve_storage_path, to_storage_relative
 from app.db.models import Chunk, Document
 from app.db.session import SessionLocal
 from app.services import asr, convert
@@ -44,11 +45,13 @@ def _load_pages(document: Document):
     视频不在这里处理（它按时间窗切块，在 index_document 里单独分支）。
     """
     media_type = document.media_type or "pdf"
+    # 库里存的是相对 storage 的路径，这里还原成当前机器的绝对路径
+    stored = str(resolve_storage_path(document.stored_path))
     if media_type == "pptx":
-        return parse_pptx(document.stored_path)
+        return parse_pptx(stored)
     if media_type == "docx":
-        return parse_docx(document.stored_path)
-    return parse_pdf(document.stored_path)
+        return parse_docx(stored)
+    return parse_pdf(stored)
 
 
 # 属于"后台正在干活"的中间态。进程重启后，这些状态不可能还在真跑着
@@ -106,14 +109,16 @@ def index_document(document_id: int) -> None:
         # PPT/DOCX 顺手转一份 PDF 供预览。失败不影响索引——
         # 没有 LibreOffice 时就是"能搜到但点不进去"，比整个索引失败好。
         media_type = document.media_type or "pdf"
+        stored = str(resolve_storage_path(document.stored_path))
         if media_type in ("pptx", "docx"):
-            pdf = convert.to_pdf(document.stored_path)
-            document.converted_path = str(pdf) if pdf else ""
+            pdf = convert.to_pdf(stored)
+            # 存相对路径：绝对路径换机器就失效（见 app/core/paths.py）
+            document.converted_path = to_storage_relative(pdf) if pdf else ""
 
         if media_type == "video":
             # 视频没有"页"，走时间窗切块。
             # 用 transcribe_cached：转写是最贵的一步，缓存后重建索引只要几秒。
-            segments = asr.transcribe_cached(document.stored_path)
+            segments = asr.transcribe_cached(stored)
             if not segments:
                 raise ValueError("视频里没有识别出任何语音内容，可能是纯音乐或无人声")
             chunks = chunk_time_segments(
