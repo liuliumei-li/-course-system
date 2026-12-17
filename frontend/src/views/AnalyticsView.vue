@@ -60,7 +60,7 @@ onMounted(load)
   <div class="page" v-loading="loading">
     <div class="toolbar">
       <div class="left">
-        <el-button text @click="router.push(`/courses/${courseId.value}`)">← 返回资料</el-button>
+        <el-button text @click="router.push(`/courses/${courseId}`)">← 返回资料</el-button>
         <h2>{{ data?.course_name ?? '学情监控' }}</h2>
         <el-tag size="small" type="warning">教师视角</el-tag>
       </div>
