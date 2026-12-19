@@ -11,10 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import (
     assert_course_access,
-    assert_document_access,
     get_current_user,
 )
-from app.db.models import Course, Document, User
+from time import perf_counter
+from app.services import bm25_index
+from app.services.rag.scope import indexed_ids
+from app.db.models import Course, User
 from app.db.session import get_db
 from app.schemas.search import SearchHit, SearchRequest, SearchResponse
 from app.services.rag.retriever import retrieve
@@ -37,24 +39,27 @@ def search(
         raise HTTPException(status_code=404, detail=f"课程 {payload.course_id} 不存在")
     assert_course_access(course, user, db)
 
-    # 指定了课件就再核一次归属：防止拿 A 课的课件 id 配 B 课的 course_id
-    if payload.document_id is not None:
-        document = db.get(Document, payload.document_id)
-        if document is None:
-            raise HTTPException(
-                status_code=404, detail=f"课件 {payload.document_id} 不存在"
-            )
-        if document.course_id != payload.course_id:
-            raise HTTPException(status_code=400, detail="该课件不属于这门课程")
-        assert_document_access(document, user, db)
-
-    hits = retrieve(
-        payload.query,
-        payload.course_id,
-        payload.top_k,
-        document_id=payload.document_id,
-    )
+    started = perf_counter()
+    if payload.document_id is not None and payload.document_ids is not None:
+        raise HTTPException(400, "请只选择一种课件范围")
+    requested = [payload.document_id] if payload.document_id is not None else payload.document_ids
+    ids = indexed_ids(db, payload.course_id, requested, payload.media)
+    terms = list(dict.fromkeys(bm25_index.tokenize(payload.query)))
+    raw = retrieve(payload.query, payload.course_id, min(40, payload.top_k * 2),
+                   document_id=ids, mode=payload.mode, rewrite=False,
+                   rerank=payload.mode == "hybrid") if ids else []
+    hits, seen = [], set()
+    for hit in raw:
+        body = hit["text"].partition("\n")[2] or hit["text"]
+        key = "".join(body.split())
+        if key in seen:
+            continue
+        seen.add(key)
+        hits.append(hit)
+        if len(hits) >= payload.top_k:
+            break
     return SearchResponse(
+        terms=terms, elapsed_ms=round(1000 * (perf_counter() - started)),
         query=payload.query,
         course_id=payload.course_id,
         total=len(hits),

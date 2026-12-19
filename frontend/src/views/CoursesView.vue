@@ -8,6 +8,7 @@
  *   dialogVisible     → 纯 UI 开关
  */
 import { onMounted, reactive, ref } from 'vue'
+import StudyArt from '@/components/StudyArt.vue'
 import { useRouter } from 'vue-router'        // ← 新增：编程式跳转
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -16,7 +17,6 @@ import {
   deleteCourse,
   enrollCourse,
   listAvailable,
-  listCourses,
   unenrollCourse,
   updateCourse,
 } from '@/api/course'
@@ -26,7 +26,7 @@ import type { Course } from '@/api/types'
 const router = useRouter()                     // ← 新增：拿到路由实例
 
 /** 课程列表。初始空数组，模板里就不用判 undefined */
-const courses = ref<Course[]>([])
+import { courses, refreshCourses } from '@/composables/workspace'
 /** 表格 loading，交给 v-loading 指令 */
 const loading = ref(false)
 /** 新建弹窗开关 */
@@ -101,7 +101,7 @@ async function unenroll(course: Course) {
 async function load() {
   loading.value = true
   try {
-    courses.value = await listCourses()
+    await refreshCourses()
     // 学生额外拉"可选课程"；老师没有这个接口的权限（403），所以不请求
     if (!isTeacher.value) {
       available.value = await listAvailable()
@@ -123,7 +123,7 @@ async function load() {
 async function removeCourse(course: Course) {
   try {
     await ElMessageBox.confirm(
-      `将删除「${course.name}」，以及该课程下的全部课件、知识块与问答记录。此操作不可恢复。`,
+      `将删除「${course.name}」，以及全部选课关系、课件、知识块、问答记录、练习答卷、成绩、错题、学习分析和模拟档案。删除后无法恢复。若只想暂停访问，请取消发布。`,
       '删除课程',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' },
     )
@@ -198,7 +198,7 @@ async function enroll(course: Course) {
 async function togglePublish(course: Course, published: boolean) {
   try {
     await updateCourse(course.id, { is_published: published })
-    ElMessage.success(published ? '已发布，学生现在可以选这门课' : '已取消发布')
+    ElMessage.success(published ? '已发布，学生现在可以选这门课' : '已取消发布，学生暂时无法访问，历史记录已保留')
     await load()
   } catch (e) {
     ElMessage.error((e as Error).message)
@@ -221,69 +221,28 @@ onMounted(load)
       </el-button>
     </div>
 
-    <!-- 表格只在有课（或正在加载）时出现。
-         空列表时 Element Plus 会渲染一个巨大的 "No Data" 空表，
-         下面又跟一句"还没有选课"，等于把同一件事说了两遍，
-         还把学生真正要点的"可选课程"挤到一屏之外。 -->
-    <el-table
-      v-if="loading || courses.length"
-      :data="courses"
-      v-loading="loading"
-      stripe
-      style="width: 100%"
-    >
-      <el-table-column prop="id" label="ID" width="70" />
-      <!-- 课程名就是入口：学习系统里"点课程名进课程"是最自然的约定，
-           右下角再放一个按钮反而重复 -->
-      <el-table-column label="课程名" min-width="180">
-        <template #default="{ row }">
-          <router-link :to="`/courses/${row.id}`" class="course-link">
-            {{ row.name }}
-          </router-link>
-        </template>
-      </el-table-column>
-      <el-table-column prop="code" label="课程代码" width="140" />
-      <el-table-column prop="description" label="简介" min-width="200" show-overflow-tooltip />
-
-      <el-table-column label="创建时间" width="180">
-        <template #default="{ row }">
-          {{ new Date(row.created_at).toLocaleString() }}
-        </template>
-      </el-table-column>
-
-      <!-- 发布开关：教师专属。未发布的课程学生看不到、也选不了 -->
-      <el-table-column v-if="isTeacher" label="发布" width="90">
-        <template #default="{ row }">
-          <el-switch
-            :model-value="row.is_published"
-            size="small"
-            @change="(v: string | number | boolean) => togglePublish(row, Boolean(v))"
-          />
-        </template>
-      </el-table-column>
-
-      <!-- 入口在课程名上，这里只放次要操作 -->
-      <el-table-column label="操作" :width="isTeacher ? 140 : 90" fixed="right">
-        <template #default="{ row }">
-          <!-- 学情监控、编辑都是教师专属；删除收进编辑弹窗，避免误触 -->
-          <el-button
-            v-if="isTeacher"
-            type="primary"
-            link
-            @click="router.push(`/courses/${row.id}/analytics`)"
-          >
-            学情
-          </el-button>
-          <el-button v-if="isTeacher" type="primary" link @click="openEdit(row)">
-            编辑
-          </el-button>
-          <!-- 学生：退课。没有这个入口，学生选错课就只能一直留着 -->
-          <el-button v-if="!isTeacher" type="danger" link @click="unenroll(row)">
-            退课
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <div class="course-grid" v-loading="loading">
+      <article v-for="row in courses" :key="row.id" class="course-card">
+        <router-link :to="'/courses/' + row.id" class="cover">
+          <StudyArt/>
+          <div><small>{{row.code}}</small><h3>{{row.name}}</h3></div>
+        </router-link>
+        <div class="body">
+          <p v-if="row.description">{{row.description}}</p>
+          <small>创建于 {{new Date(row.created_at).toLocaleDateString()}}</small>
+          <div class="ops">
+            <router-link :to="'/courses/' + row.id" class="course-link">进入课程 →</router-link>
+            <template v-if="isTeacher">
+              <el-switch :model-value="row.is_published" aria-label="发布课程" active-text="发布" size="small"
+                @change="(v: string | number | boolean) => togglePublish(row, Boolean(v))"/>
+              <el-button type="primary" link @click="router.push('/courses/' + row.id + '/analytics')">学情</el-button>
+              <el-button type="primary" link @click="openEdit(row)">编辑</el-button>
+            </template>
+            <el-button v-else type="danger" link @click="unenroll(row)">退课</el-button>
+          </div>
+        </div>
+      </article>
+    </div>
 
     <!-- 空状态：教师提示建课，学生提示选课（可选课程就在下面，不用滚屏） -->
     <el-empty
@@ -450,4 +409,16 @@ onMounted(load)
   line-height: 1.5;
   color: var(--app-text-2);
 }
+.course-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(310px,100%),1fr));gap:20px}
+.course-card{border:1px solid var(--app-border);background:var(--app-surface);border-radius:18px;overflow:hidden;box-shadow:var(--app-shadow-sm)}
+.course-card:hover{box-shadow:var(--app-shadow)}
+.cover{display:flex;position:relative;align-items:center;padding:22px;color:white;background:var(--ai-gradient);min-height:140px;text-decoration:none}
+.course-card:nth-child(3n+2) .cover{background:linear-gradient(130deg,#126680,#3290a4)}
+.course-card:nth-child(3n+3) .cover{background:linear-gradient(130deg,#6b3cbb,#ac65da)}
+.cover svg{position:absolute;right:-6%;width:60%}
+.cover div{width:57%;overflow-wrap:anywhere}
+.cover h3{margin:6px 0;font-size:22px}
+.body{padding:16px 20px;color:var(--app-text-2);font-size:14px;overflow-wrap:anywhere}
+.ops{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;border-top:1px solid var(--app-border);padding-top:12px}
+.ops a{margin-right:auto}
 </style>

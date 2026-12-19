@@ -8,15 +8,15 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Search, UploadFilled, ChatDotRound, ArrowLeft } from '@element-plus/icons-vue'
 import type { UploadRequestOptions } from 'element-plus'
 
 import { getCourse, listDocuments } from '@/api/course'
 import { deleteDocument, uploadDocument } from '@/api/document'
-import { searchDocuments } from '@/api/search'
-import type { Course, DocumentItem, DocumentStatus, SearchHit } from '@/api/types'
-import VideoPlayer from '@/components/VideoPlayer.vue'
-import { formatLocation, formatSeconds } from '@/utils/location'
-import { isTeacher, withToken } from '@/composables/auth'
+import type { Course, DocumentItem, DocumentStatus } from '@/api/types'
+import SourceReader from '@/components/SourceReader.vue'
+import { formatSeconds } from '@/utils/location'
+import { isTeacher } from '@/composables/auth'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,6 +26,14 @@ const courseId = computed(() => Number(route.params.id))
 
 const course = ref<Course | null>(null)
 const docs = ref<DocumentItem[]>([])
+const category = ref('全部')
+const videoCount = computed(() => docs.value.filter(d => d.media_type === 'video').length)
+const categories = computed(() => ({
+  全部: docs.value.length, 文档: docs.value.length - videoCount.value, 视频: videoCount.value,
+}))
+const visibleDocs = computed(() => docs.value.filter(d =>
+  category.value === '全部' || (category.value === '视频') === (d.media_type === 'video')
+))
 const loading = ref(false)
 const uploading = ref(false)
 
@@ -71,123 +79,10 @@ function progressHint(doc: DocumentItem): string {
   return ''
 }
 
-// ---- 知识检索 ----
-const searchQuery = ref('')
-const searching = ref(false)
-/** null 表示"还没搜过"，区别于"搜过但没命中" */
-const searchHits = ref<SearchHit[] | null>(null)
-const searchElapsed = ref(0)
-/** 检索范围：null = 全课程；数字 = 只搜这一份课件 */
-const searchScope = ref<number | null>(null)
-/** 记录本次结果实际用的范围，避免用户改了下拉框但结果还是旧的却显示错标签 */
-const resultScope = ref<number | null>(null)
-
-/** 已索引完成的课件才可作为检索范围 */
-const indexedDocs = computed(() => docs.value.filter((d) => d.status === 'indexed'))
-
-/** 当前范围的名字，用于结果区提示 */
-const scopeName = computed(() => {
-  if (resultScope.value === null) return ''
-  return indexedDocs.value.find((d) => d.id === resultScope.value)?.filename ?? '该课件'
-})
-
-/**
- * 检索结果里的片段原文带《文档名》位置 的前缀，
- * 显示时去掉，因为卡片上已经单独显示来源了，重复一遍很吵。
- */
-function snippet(text: string): string {
-  const [first, ...rest] = text.split('\n')
-  if (rest.length && first.startsWith('《')) return rest.join('\n').trim()
-  return text.trim()
-}
-
-async function doSearch() {
-  const q = searchQuery.value.trim()
-  if (!q) {
-    ElMessage.warning('请输入要检索的内容')
-    return
-  }
-  searching.value = true
-  const started = performance.now()
-  const scope = searchScope.value
-  try {
-    const result = await searchDocuments(q, courseId.value, 8, scope)
-    searchHits.value = result.hits
-    resultScope.value = scope
-    searchElapsed.value = Math.round(performance.now() - started)
-    if (!result.hits.length) {
-      ElMessage.info(
-        scope === null ? '没有匹配的片段，换个说法试试' : '这份课件里没有匹配的片段',
-      )
-    }
-  } catch (e) {
-    ElMessage.error((e as Error).message)
-  } finally {
-    searching.value = false
-  }
-}
-
-function clearSearch() {
-  searchQuery.value = ''
-  searchHits.value = null
-  resultScope.value = null
-}
-
 // ---- 课件预览 ----
-const previewVisible = ref(false)
-const previewKind = ref<'pdf' | 'video'>('pdf')
-const previewDocId = ref<number | null>(null)
-const previewTitle = ref('')
-/** PDF 要打开的页（1-based） */
-const previewPage = ref(1)
-/** 视频起始秒数 */
-const previewStart = ref(0)
+const preview=ref<DocumentItem>()
+function openPreview(doc:DocumentItem){preview.value=doc}
 
-/** 从课件卡片打开：不定位，PDF 从头，视频从头 */
-function openPreview(doc: DocumentItem) {
-  previewDocId.value = doc.id
-  previewTitle.value = doc.filename
-  previewKind.value = doc.media_type === 'video' ? 'video' : 'pdf'
-  previewPage.value = 1
-  previewStart.value = 0
-  previewVisible.value = true
-}
-
-/**
- * 从检索结果打开：定位到该片段的位置。
- * 命中项的 chunk_id 形如 "6:23"，前半段就是文档 id。
- */
-function openHit(hit: SearchHit) {
-  const docId = Number(String(hit.chunk_id).split(':', 1)[0])
-  if (!docId || Number.isNaN(docId)) {
-    ElMessage.warning('这条片段缺少文档信息，无法打开')
-    return
-  }
-  previewDocId.value = docId
-  previewKind.value = hit.location_type === 'time' ? 'video' : 'pdf'
-  previewPage.value = hit.location_value || 1
-  previewStart.value = hit.location_value || 0
-  previewTitle.value = `《${hit.doc_name}》${formatLocation({
-    location_type: hit.location_type as 'page' | 'time',
-    location_value: hit.location_value,
-    page_no: hit.page_no,
-  })}`
-  previewVisible.value = true
-}
-
-/**
- * PDF 预览地址：带 #page 锚点，浏览器查看器会跳页。
- *
- * 必须用 withToken 拼 query：iframe / video 由浏览器自己发请求，
- * 带不了 Authorization 头，只能把 token 放 URL 里。
- */
-const previewFileUrl = computed(() => {
-  if (previewDocId.value === null) return ''
-  const base = withToken(`/api/documents/${previewDocId.value}/file`)
-  return previewKind.value === 'video' ? base : `${base}#page=${previewPage.value}&zoom=page-width`
-})
-
-/** 这些状态表示"后台还在干活"，需要继续轮询 */
 const ACTIVE_STATUS: DocumentStatus[] = ['pending', 'parsing', 'indexing']
 
 /**
@@ -201,7 +96,7 @@ const hasIndexed = computed(() => docs.value.some((d) => d.status === 'indexed')
 
 /** 禁用按钮时给出的解释，按角色不同 */
 const noContentHint = computed(() =>
-  isTeacher ? '先上传课件，等索引完成后再提问' : '老师还没有上传课件',
+  isTeacher.value ? '先上传课件，等索引完成后再提问' : '老师还没有上传课件',
 )
 
 /** 状态 → 中文 + 标签颜色。集中在一处，改文案只改这里 */
@@ -357,6 +252,8 @@ async function handleDelete(doc: DocumentItem) {
 onMounted(async () => {
   loading.value = true
   await Promise.all([loadCourse(), loadDocs()])
+  const selected = docs.value.find(d => d.id === Number(route.query.preview))
+  if (selected) openPreview(selected)
   loading.value = false
   // 进页面时如果还有未完成的文档，直接开始轮询（比如从别的页面切回来）
   if (docs.value.some((d) => ACTIVE_STATUS.includes(d.status))) startPolling()
@@ -368,15 +265,17 @@ onUnmounted(stopPolling)
 
 <template>
   <div class="page">
+    <router-link to="/courses" class="back"><el-icon><ArrowLeft/></el-icon>{{ isTeacher ? '课程管理' : '我的课程' }}</router-link>
     <div class="toolbar">
       <div class="left">
-        <el-button text @click="router.push('/courses')">← 返回课程</el-button>
-        <h2>{{ course?.name ?? '加载中…' }}</h2>
-        <el-tag v-if="course" size="small" type="info">{{ course.code }}</el-tag>
+        <h1>{{ course?.name ?? '加载中…' }}</h1>
+        <span v-if="course">{{ course.code }}</span>
       </div>
-
-      <!-- ← 新增：跳到对话页。courseId 在模板里已自动解包成数字 -->
       <div class="actions">
+        <el-button @click="router.push({name:'search',params:{id:courseId}})"><el-icon><Search/></el-icon>知识检索</el-button>
+        <el-button v-if="!isTeacher" type="primary" plain @click="router.push(`/courses/${courseId}/practice`)">
+          智能练习
+        </el-button>
         <!-- 学情监控是教师专属 -->
         <el-button
           v-if="isTeacher"
@@ -392,82 +291,12 @@ onUnmounted(stopPolling)
               :disabled="!hasIndexed"
               @click="router.push(`/courses/${courseId}/chat`)"
             >
-              开始问答
+              <el-icon><ChatDotRound/></el-icon>{{ isTeacher ? 'AI 教学助手' : '智能问答' }}
             </el-button>
           </span>
         </el-tooltip>
       </div>
     </div>
-
-    <!-- 知识检索：只查片段、不调大模型，约 150ms 返回 -->
-    <div class="search-bar">
-      <!-- 范围选择：默认整个课程，也可以只搜某一份课件 -->
-      <el-select
-        v-model="searchScope"
-        class="scope-select"
-        :disabled="!hasIndexed"
-        placeholder="检索范围"
-      >
-        <el-option label="全部课件" :value="null" />
-        <el-option
-          v-for="d in indexedDocs"
-          :key="d.id"
-          :label="d.filename"
-          :value="d.id"
-        />
-      </el-select>
-
-      <el-input
-        v-model="searchQuery"
-        class="scope-input"
-        :placeholder="
-          hasIndexed
-            ? searchScope === null
-              ? '在本科目中检索知识点，例如：用例图的元素、黑盒测试'
-              : '只在这份课件里检索'
-            : noContentHint
-        "
-        :disabled="!hasIndexed"
-        clearable
-        @keyup.enter="doSearch"
-      >
-        <template #append>
-          <el-button :loading="searching" :disabled="!hasIndexed" @click="doSearch">
-            检索
-          </el-button>
-        </template>
-      </el-input>
-    </div>
-
-    <!-- 检索结果：命中片段列表，点一条直接跳到对应页 / 时间点 -->
-    <section v-if="searchHits" class="hit-panel">
-      <header class="hit-head">
-        <span>
-          命中 <strong>{{ searchHits.length }}</strong> 个片段
-          <!-- 限定了课件就把范围标出来，否则用户不知道"为什么比上次少" -->
-          <el-tag v-if="resultScope !== null" size="small" type="warning" class="scope-tag">
-            仅《{{ scopeName }}》
-          </el-tag>
-          <span class="hit-elapsed">· {{ searchElapsed }}ms · 纯检索，未调用大模型</span>
-        </span>
-        <el-button link type="primary" @click="clearSearch">清空结果</el-button>
-      </header>
-
-      <ul class="hit-list">
-        <li v-for="hit in searchHits" :key="hit.chunk_id" class="hit-item" @click="openHit(hit)">
-          <div class="hit-meta">
-            <span class="hit-doc">{{ hit.doc_name }}</span>
-            <span class="hit-loc">
-              {{ formatLocation({ location_type: hit.location_type as 'page' | 'time', location_value: hit.location_value, page_no: hit.page_no }) }}
-            </span>
-            <span class="hit-score">{{ hit.score.toFixed(3) }}</span>
-          </div>
-          <p class="hit-text">{{ snippet(hit.text) }}</p>
-        </li>
-      </ul>
-
-      <el-empty v-if="!searchHits.length" description="没有匹配的片段，换个说法试试" />
-    </section>
 
     <!-- drag：支持拖拽；show-file-list=false：文件列表交给下面的表格显示
          只有教师能上传课件，学生看不到这个入口（后端也会返回 403） -->
@@ -496,7 +325,8 @@ onUnmounted(stopPolling)
           </p>
         </template>
         <template v-else>
-          <p class="uploader-title">把课件拖到这里，或点击选择文件</p>
+          <el-icon class="upload-icon"><UploadFilled/></el-icon>
+          <p class="uploader-title">拖入课件，或<strong>选择文件</strong></p>
           <p class="uploader-tip">
             支持 PDF / PPTX / DOCX / MP4；课件 50MB 以内，视频 500MB 以内
           </p>
@@ -504,22 +334,21 @@ onUnmounted(stopPolling)
       </div>
     </el-upload>
 
-    <!-- 课件库：卡片而不是表格。
-         表格在"列多 + 内容长"时会被横向挤压（错误信息那列就被挤出去了），
-         卡片可以自然换行，也更容易放类型图标和操作。 -->
-    <div v-loading="loading" class="doc-grid">
-      <article v-for="doc in docs" :key="doc.id" class="doc-card">
-        <header class="card-head">
+    <div v-if="docs.length" class="filters" role="group" aria-label="按文件类型筛选">
+      <button v-for="(count, name) in categories" :key="name" :aria-pressed="category===name"
+        @click="category=name">{{name}} <span>{{count}}</span></button>
+    </div>
+    <div v-loading="loading" class="library">
+      <article v-for="doc in visibleDocs" :key="doc.id" class="doc-card">
           <span class="type-badge" :class="`type-${doc.media_type ?? 'pdf'}`">
             {{ typeLabel(doc) }}
           </span>
-          <el-tag :type="STATUS_META[doc.status as DocumentStatus].type" size="small">
+          <el-tag class="status" :type="STATUS_META[doc.status as DocumentStatus].type" size="small">
             {{ STATUS_META[doc.status as DocumentStatus].text
             }}<template v-if="elapsedOf(doc) > 0"> · {{ elapsedOf(doc) }}s</template>
           </el-tag>
-        </header>
-
-        <h3 class="doc-title" :title="doc.filename">{{ doc.filename }}</h3>
+        <div class="details">
+          <button class="doc-title" @click="openPreview(doc)">{{ doc.filename }}</button>
 
         <p class="doc-meta">
           <span v-if="doc.media_type === 'video'">
@@ -533,12 +362,18 @@ onUnmounted(stopPolling)
         <!-- 视频索引慢是正常的，提前说明，避免用户以为卡死 -->
         <p v-if="progressHint(doc)" class="doc-hint">{{ progressHint(doc) }}</p>
 
-        <p class="doc-time">{{ new Date(doc.created_at).toLocaleString() }}</p>
+
 
         <!-- failed 时把原因显示出来，否则用户只能干瞪眼 -->
         <p v-if="doc.error_msg" class="doc-error">{{ doc.error_msg }}</p>
 
+        </div>
+        <time class="doc-time" :title="new Date(doc.created_at).toLocaleString()">{{ new Date(doc.created_at).toLocaleDateString('zh-CN') }}</time>
         <footer class="card-actions">
+          <el-button v-if="!isTeacher && doc.status === 'indexed'" link type="primary"
+            @click="router.push({ name: 'practice', params: { id: courseId }, query: { doc: doc.id } })">
+            练习
+          </el-button>
           <el-button link type="primary" @click="openPreview(doc)">
             {{ doc.media_type === 'video' ? '播放' : '查看' }}
           </el-button>
@@ -548,6 +383,7 @@ onUnmounted(stopPolling)
           </el-button>
         </footer>
       </article>
+      <el-empty v-if="docs.length && !visibleDocs.length" :description="`暂无${category}`" />
     </div>
 
     <!-- 空状态要分角色：学生没有上传权限，提示"拖到上面"是错的 -->
@@ -561,159 +397,25 @@ onUnmounted(stopPolling)
     />
 
     <!-- 课件预览：视频用播放器，其余用浏览器内置 PDF 查看器 -->
-    <el-drawer v-model="previewVisible" direction="rtl" size="60%" destroy-on-close>
-      <template #header>
-        <div class="drawer-header">
-          <span>{{ previewTitle }}</span>
-          <a :href="previewFileUrl" target="_blank" rel="noopener" class="drawer-link">
-            在新标签页打开
-          </a>
-        </div>
-      </template>
-
-      <VideoPlayer v-if="previewKind === 'video'" :src="previewFileUrl" :start="previewStart" />
-      <iframe v-else :src="previewFileUrl" class="pdf-frame" :title="previewTitle" />
-    </el-drawer>
+    <SourceReader v-if="preview" :course="courseId" :doc="preview.id" :video="preview.media_type==='video'" :position="preview.media_type==='video'?0:1" :title="preview.filename" @close="preview=undefined"/>
   </div>
 </template>
 
 <style scoped>
 .page {
-  max-width: 1100px;
+  max-width: 1260px;
   margin: 0 auto;
   /* 布局外壳去掉了 padding（聊天页要贴边），普通页面在这里补回来 */
   padding: 24px;
 }
 
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-/* 右上角可能有两个按钮（学情监控 + 开始问答），保持同一行不换行 */
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* ---- 检索 ---- */
-
-.search-bar {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-/* 范围下拉固定宽度，输入框占满剩余空间 */
-.scope-select {
-  width: 190px;
-  flex-shrink: 0;
-}
-
-.scope-input {
-  flex: 1;
-  min-width: 0;
-}
-
-/* 结果区里的"仅《xxx》"标签 */
-.scope-tag {
-  margin-left: 6px;
-  vertical-align: middle;
-}
-
-.hit-panel {
-  margin-bottom: 20px;
-  padding: 14px 16px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-r);
-  background: var(--app-surface);
-  box-shadow: var(--app-shadow);
-}
-
-.hit-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-  font-size: 13px;
-  color: var(--app-text-2);
-}
-
-.hit-elapsed {
-  color: var(--app-text-3);
-}
-
-.hit-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.hit-item {
-  padding: 10px 12px;
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.hit-item:hover {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-}
-
-.hit-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 6px;
-  font-size: 12px;
-}
-
-.hit-doc {
-  font-weight: 600;
-  color: var(--app-text);
-}
-
-.hit-loc {
-  color: var(--el-color-primary);
-}
-
-.hit-score {
-  margin-left: auto;
-  color: var(--app-text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.hit-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--app-text-2);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.left h2 {
-  margin: 0;
-  font-size: 18px;
-}
-
+.back,.left,.actions,.toolbar,.filters,.card-actions{display:flex;align-items:center;gap:12px}
+.back{width:fit-content;gap:4px;color:var(--app-text-2);text-decoration:none;font-size:14px}
+.back:hover,.uploader-title strong{color:var(--app-primary)}
+.toolbar{justify-content:space-between;margin:8px 0 20px;flex-wrap:wrap}
+.left{flex-wrap:wrap;color:var(--app-text-3);font-size:14px}
+h1{margin:0;font-size:28px;color:var(--app-text);overflow-wrap:anywhere}
+.actions .el-icon{margin-right:6px}
 .uploader :deep(.el-upload) {
   width: 100%;
 }
@@ -721,13 +423,18 @@ onUnmounted(stopPolling)
 /* :deep() 是 Vue 的样式穿透：el-upload 内部元素不受 scoped 影响，需要它才能改宽高 */
 .uploader :deep(.el-upload-dragger) {
   width: 100%;
-  padding: 32px;
+  padding:16px;
+  background:var(--app-surface);
+}
+.upload-icon{font-size:26px;color:var(--app-primary);margin-right:12px;vertical-align:middle}
+.uploader-inner{overflow-wrap:anywhere}
+.uploader-inner p:not(.uploading-name){display:inline-block;margin:0 8px;vertical-align:middle
 }
 
 .uploader-title {
   margin: 0 0 8px;
   font-size: 15px;
-  color: #303133;
+  color: var(--app-text);
 }
 
 /* 上传中的文件名：可能很长，单行省略 */
@@ -775,102 +482,30 @@ onUnmounted(stopPolling)
 .uploader-tip {
   margin: 0;
   font-size: 12px;
-  color: #909399;
-}
-
-/* ---- 课件卡片 ---- */
-
-.doc-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
-  gap: 14px;
-  margin-top: 16px;
-  min-height: 80px;
-}
-
-.doc-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px 8px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-r);
-  background: var(--app-surface);
-  box-shadow: var(--app-shadow);
-  transition:
-    transform 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-.doc-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--app-shadow-lg);
-}
-
-.card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-/* 类型徽标：用文字而不是图标，省掉一套图标资源，也便于一眼分辨 */
-.type-badge {
-  padding: 2px 7px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  color: #fff;
-}
-
-.type-pdf {
-  background: #e5484d;
-}
-
-.type-pptx {
-  background: #d97706;
-}
-
-.type-docx {
-  background: #2563eb;
-}
-
-.type-video {
-  background: #7c3aed;
-}
-
-.doc-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-  /* 文件名可能很长：最多两行，超出省略 */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  word-break: break-all;
-}
-
-.doc-meta {
-  margin: 0;
-  font-size: 12px;
   color: var(--app-text-2);
 }
 
-.dot {
-  margin: 0 6px;
-  color: var(--app-text-3);
-}
-
-.doc-time {
-  margin: 0;
-  font-size: 11px;
-  color: var(--app-text-3);
-}
-
+.filters{margin:24px 0 0;gap:28px}
+.filters button,.doc-title{font:inherit;background:none;border:0;cursor:pointer;color:inherit;padding:0}
+.filters button{font-size:15px;color:var(--app-text-2);min-height:44px;border-bottom:3px solid transparent}
+.filters span{font-size:13px;margin-left:4px;font-variant-numeric:tabular-nums}
+.filters button[aria-pressed=true]{color:var(--app-primary);font-weight:700;border-color:currentColor}
+.library:not(:empty){background:var(--app-surface);border:1px solid var(--app-border);border-radius:0 12px 12px 12px}
+.doc-card{display:grid;grid-template-columns:48px minmax(0,1fr) 100px 120px 116px;align-items:center;gap:16px;padding:16px 24px}
+.doc-card+.doc-card{border-top:1px solid var(--app-border)}
+.doc-card:hover,.doc-card:focus-within{background:color-mix(in srgb,var(--app-primary) 4%,transparent)}
+.type-badge{display:grid;place-items:center;width:46px;height:50px;font-weight:750;font-size:12px;border-radius:6px;clip-path:polygon(0 0,74% 0,100% 24%,100% 100%,0 100%);background:#ffebeb;color:#af303b}
+.type-video{background:#efeaff;color:#6330b4}
+.type-docx{background:#e5f0ff;color:#1b50bb}
+.type-pptx{background:#fff0df;color:#a4470c}
+.details{grid-area:1 / 2;overflow-wrap:anywhere}
+.doc-title{font-size:15px;font-weight:600;text-align:left}
+.doc-title:hover{color:var(--app-primary);text-decoration:underline;text-underline-offset:4px}
+.doc-meta,.doc-time{font-size:13px;color:var(--app-text-2);margin:2px 0 0;font-variant-numeric:tabular-nums}
+.dot{margin:0 6px}
+.status{justify-self:start}
+.status.el-tag--success{background:transparent;border:none;color:var(--app-text-2);font-size:13px}
+.status.el-tag--success::before{content:'';width:7px;height:7px;background:#199975;border-radius:50%;margin-right:6px}
 .doc-error {
   margin: 0;
   padding: 6px 8px;
@@ -889,11 +524,24 @@ onUnmounted(stopPolling)
   color: var(--el-color-warning);
 }
 
-.card-actions {
-  display: flex;
-  gap: 4px;
-  margin-top: auto;
-  padding-top: 6px;
-  border-top: 1px solid var(--app-border);
+.card-actions{justify-content:flex-end;gap:14px}
+.card-actions .el-button{margin:0;min-height:40px}
+@media(max-width:1100px){
+  .doc-time{display:none}
+  .doc-card{grid-template-columns:48px minmax(0,1fr) 100px 116px;padding:14px 16px}
+}
+@media(max-width:760px){
+  .doc-card{grid-template-columns:38px minmax(0,1fr) auto;gap:4px 12px;padding:16px 12px 4px}
+  .type-badge{width:38px;height:44px;font-size:11px}
+  .details{grid-column:2 / 4;min-width:0}
+  .doc-title{max-width:100%}
+  .status{grid-area:2 / 1 / 3 / 3;padding:0}
+  .card-actions{grid-area:2 / 3;gap:12px}
+  .card-actions .el-button{min-height:44px;min-width:44px}
+  .filters{margin-top:12px;gap:22px}
+  .actions{width:100%;flex-wrap:wrap}
+  .toolbar{margin:8px 0 16px}
+  h1{font-size:24px}
+  .upload-icon{display:none}
 }
 </style>

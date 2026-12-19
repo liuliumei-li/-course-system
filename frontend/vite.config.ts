@@ -1,10 +1,17 @@
 import { fileURLToPath, URL } from 'node:url'
 
+import { cpSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), {
+    name: 'pdf-assets',
+    buildStart() {
+      for (const dir of ['cmaps', 'standard_fonts', 'wasm'])
+        cpSync('node_modules/pdfjs-dist/' + dir, 'public/pdf/' + dir, {recursive:true})
+    },
+  }],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

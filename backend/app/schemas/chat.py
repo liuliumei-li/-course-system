@@ -1,9 +1,14 @@
 """问答接口的请求/响应模型。"""
 
+from typing import Literal
 from pydantic import BaseModel, Field
 
 
 class AskRequest(BaseModel):
+    mode: Literal["qa", "explain", "compare", "summary"] = "qa"
+    document_ids: list[int] | None = Field(None, min_length=1, max_length=100)
+    chunk_id: str | None = Field(None, pattern=r"^[0-9]{1,10}:[0-9]{1,10}$")
+    position: int | None = Field(None, ge=0, le=2147483647)
     query: str = Field(min_length=1, max_length=500, description="学生问题")
     course_id: int = Field(description="限定课程，检索与引用都基于它")
     # 可空：不传就新建会话；传了就在该会话里继续（M3-2 做多轮时用）

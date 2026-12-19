@@ -22,7 +22,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import get_settings
-from app.services.rag.retriever import retrieve
+from app.services.rag.retriever import best_score, lacks_evidence, retrieve
 
 QUESTIONS = Path(__file__).resolve().parents[1] / "eval" / "questions.json"
 settings = get_settings()
@@ -34,7 +34,7 @@ def value_of(hit: dict) -> int:
     题目里的 answer_pages 统一用 "page" 字段承载"位置值"——
     PDF/PPT/DOCX 填页码，视频填秒数。文档名不同，所以不会串。
     """
-    return int(hit.get("location_value") or hit.get("page_no") or 0)
+    return int(hit.get("location_value") if hit.get("location_type") == "time" else hit.get("location_value") or hit.get("page_no") or 0)
 
 
 def is_hit(hit: dict, answer_pages: list[dict]) -> bool:
@@ -44,17 +44,10 @@ def is_hit(hit: dict, answer_pages: list[dict]) -> bool:
     )
 
 
-def max_score(hits: list[dict]) -> float:
-    """取所有命中里的最高余弦相似度。
-
-    混合检索之后不能取 hits[0]["score"]：
-    排序依据是 RRF，第一名可能是 BM25 命中的块（余弦分 0.0），
-    拿它做阈值判断会让所有问题都被判成"该拒答"。
-    """
-    return max((float(h["score"]) for h in hits), default=0.0)
-
-
 def main() -> None:
+    extended = "--extended" in sys.argv
+    if extended:
+        sys.argv.remove("--extended")
     top_k = int(sys.argv[1]) if len(sys.argv) > 1 else 5
     mode = sys.argv[2] if len(sys.argv) > 2 else None
     # 不传第三个参数 = None（跟随配置）；传了就按传的来。
@@ -71,11 +64,15 @@ def main() -> None:
 
     questions = json.loads(QUESTIONS.read_text(encoding="utf-8"))
 
+    if extended:
+        questions.extend(json.loads(QUESTIONS.with_name("extended.json").read_text(encoding="utf-8")))
+    follow = []
     recall_hits = {1: 0, 3: 0, 5: 0}
     rr_sum = 0.0
     answered = 0
     refuse_ok = 0
     refuse_total = 0
+    false_refusals = []
     misses: list[int] = []
     total_ms = 0.0          # 累计检索耗时（含改写），最后求平均
 
@@ -98,13 +95,15 @@ def main() -> None:
     print("-" * 74)
 
     for q in questions:
+        if q["type"] == "insufficient":
+            continue  # 需要单独评测生成阶段
         media = q.get("media", "pdf")
         started = time.perf_counter()
         hits = retrieve(
             q["question"],
             q["course_id"],
             top_k,
-            mode=mode,
+            history=q.get("history"), mode=mode,
             rewrite=rewrite_flag,
             rerank=rerank_flag,
         )
@@ -114,8 +113,8 @@ def main() -> None:
         # ---- 该拒答的题：只看最高余弦是否低于阈值 ----
         if q["type"] == "refuse":
             refuse_total += 1
-            best = max_score(hits)
-            ok = best < settings.min_relevance_score
+            best = best_score(hits)
+            ok = lacks_evidence(hits)
             refuse_ok += int(ok)
             print(
                 f"{q['id']:>3}  {q['type']:<8} {'-':<6} {'-':<6} "
@@ -126,6 +125,8 @@ def main() -> None:
 
         # ---- 正常题：看命中排位 ----
         answered += 1
+        if lacks_evidence(hits):
+            false_refusals.append(q["id"])
         stats = stat_of(media)
         stats["answered"] += 1
 
@@ -133,6 +134,8 @@ def main() -> None:
             (i + 1 for i, h in enumerate(hits) if is_hit(h, q["answer_pages"])),
             None,
         )
+        if q.get("history"):
+            follow.append(rank is not None)
         for k in recall_hits:
             if rank is not None and rank <= k:
                 recall_hits[k] += 1
@@ -151,14 +154,17 @@ def main() -> None:
     # ---- 汇总 ----
     print("-" * 74)
     print(f"题目 {len(questions)} 道：{dict(Counter(q['type'] for q in questions))}")
+    if follow:
+        print(f"追问命中@{top_k}: {sum(follow)}/{len(follow)}")
     if answered:
         for k, v in recall_hits.items():
             if k <= top_k:
                 print(f"Recall@{k}: {v}/{answered} = {v / answered:.1%}")
+        print(f"有答案题被检索门槛误拒: {len(false_refusals)}/{answered}，题号 {false_refusals}")
         print(f"MRR     : {rr_sum / answered:.3f}")
     if refuse_total:
-        print(f"拒答正确率: {refuse_ok}/{refuse_total} = {refuse_ok / refuse_total:.1%}")
-    print(f"平均检索耗时: {total_ms / len(questions):.0f} ms")
+        print(f"检索阶段拒答正确率: {refuse_ok}/{refuse_total} = {refuse_ok / refuse_total:.1%}")
+    print(f"平均检索耗时: {total_ms / (answered + refuse_total):.0f} ms")
     if misses:
         print(f"未命中题号: {misses}")
 

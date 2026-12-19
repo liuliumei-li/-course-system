@@ -80,7 +80,7 @@ def _build(course_id: int) -> tuple[BM25Okapi, list[dict[str, Any]]]:
                 "page_no": chunk.page_no,
                 # 位置抽象：与向量结果保持同一套字段
                 "location_type": chunk.location_type or "page",
-                "location_value": chunk.location_value or chunk.page_no,
+                "location_value": chunk.location_value if chunk.location_type == "time" else chunk.location_value or chunk.page_no,
                 "text": chunk.content,
                 # BM25 命中没有余弦分，统一填 0.0，方便上层做阈值判断时求 max
                 "score": 0.0,
@@ -114,7 +114,7 @@ def invalidate(course_id: int | None = None) -> None:
 
 
 def search(
-    query: str, course_id: int, top_k: int = 20, document_id: int | None = None
+    query: str, course_id: int, top_k: int = 20, document_id: int | set[int] | None = None
 ) -> list[dict[str, Any]]:
     """BM25 检索。返回结构与 vector_store.query 保持一致，便于融合。
 
@@ -140,9 +140,10 @@ def search(
     )
 
     results = []
+    allowed = document_id if isinstance(document_id, set) else {document_id}
     for index, score in ranked:
         item = dict(items[index])
-        if document_id is not None and int(item.get("document_id", -1)) != int(document_id):
+        if document_id is not None and item["document_id"] not in allowed:
             continue
         item["bm25"] = float(score)
         results.append(item)

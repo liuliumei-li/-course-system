@@ -9,6 +9,7 @@
 """
 
 from datetime import datetime
+from app.core.clock import utc_now
 
 # JSON 列：SQLite 里实际以 TEXT 存储，SQLAlchemy 负责自动序列化/反序列化。
 # 用来存"引用快照"这种结构灵活、不需要按字段查询的数据。
@@ -45,10 +46,8 @@ class User(Base):
     # 展示名：界面上显示"张老师"而不是登录名；可空，空则回退到 username
     display_name: Mapped[str] = mapped_column(String(64), default="")
     role: Mapped[str] = mapped_column(String(16), default="student")  # student / teacher
-    # default=datetime.now：由 Python 生成，统一使用本地时间。
-    # 不用 server_default=func.now()：SQLite 的 CURRENT_TIMESTAMP 是 UTC，
-    # 而 indexed_at 用的是 datetime.now()（本地），两者相减会差出时区偏移
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    # 数据库时间统一使用 UTC。
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class Course(Base):
@@ -65,7 +64,7 @@ class Course(Base):
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     # 是否已发布。学生只能看到已发布的课程；老师先建草稿再发布
     is_published: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     # relationship 是"导航属性"，不产生数据库列：
     #   course.documents 拿到该课程下所有 Document 对象
@@ -97,7 +96,7 @@ class CourseMember(Base):
     course_id: Mapped[int] = mapped_column(
         ForeignKey("courses.id", ondelete="CASCADE"), index=True
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     # 同一个学生对同一门课只能有一条记录：靠数据库约束保证，不靠代码检查
     __table_args__ = (
@@ -146,7 +145,7 @@ class Document(Base):
     # 失败原因截断存这里（前 500 字），前端直接展示，省去翻日志
     error_msg: Mapped[str] = mapped_column(Text, default="")
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     # indexed_at 只在成功时写入，可空；用来算"索引耗时"
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -198,7 +197,7 @@ class Chunk(Base):
     content: Mapped[str] = mapped_column(Text)
     # char_len 是给"切块质量体检"用的：平均值、最大值、异常短块一眼可见
     char_len: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     document: Mapped["Document"] = relationship(back_populates="chunks")
 
@@ -224,13 +223,27 @@ class Conversation(Base):
     course_id: Mapped[int] = mapped_column(Integer, index=True)
     # 标题默认"新会话"，实际会在第一次提问后用问题前 20 字回填
     title: Mapped[str] = mapped_column(String(255), default="新会话")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     messages: Mapped[list["Message"]] = relationship(
         back_populates="conversation",
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+
+    scope_row: Mapped["ConversationScope | None"] = relationship(
+        cascade="all, delete-orphan", lazy="selectin")
+
+    @property
+    def scope(self):
+        return self.scope_row.value if self.scope_row else {}
+
+
+class ConversationScope(Base):
+    __tablename__ = "conversation_scopes"
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON)
 
 
 class Message(Base):
@@ -255,6 +268,30 @@ class Message(Base):
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # 点赞/点踩，M5 做"人工反馈 vs 检索分数"的相关性分析要用
     feedback: Mapped[str | None] = mapped_column(String(8), nullable=True)  # up / down
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")
+
+
+class Practice(Base):
+    """个人练习。试题和批改结果均为快照，提交后不可改分。"""
+    __tablename__ = "practices"
+    __table_args__ = (Index("ix_practice_owner", "user_id", "course_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"))
+    scope: Mapped[str] = mapped_column(String(255))
+    difficulty: Mapped[str] = mapped_column(String(16))
+    questions: Mapped[list] = mapped_column(JSON)
+    results: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    score: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class LearningDemo(Base):
+    """独立的模拟数据集，不创建用户、选课关系或真实成绩。"""
+    __tablename__ = "learning_demos"
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
+    students: Mapped[list] = mapped_column(JSON)

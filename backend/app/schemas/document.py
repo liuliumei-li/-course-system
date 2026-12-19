@@ -1,6 +1,6 @@
 """文档出参。status 是前端轮询的唯一依据。"""
 
-from datetime import datetime
+from app.core.clock import SchoolTime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -21,5 +21,5 @@ class DocumentOut(BaseModel):
     # pending / parsing / indexing / indexed / failed
     status: str
     error_msg: str
-    created_at: datetime
-    indexed_at: datetime | None
+    created_at: SchoolTime
+    indexed_at: SchoolTime | None

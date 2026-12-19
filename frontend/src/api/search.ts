@@ -13,13 +13,15 @@ export async function searchDocuments(
   query: string,
   courseId: number,
   topK = 8,
-  documentId: number | null = null,
+  documentIds: number[] = [],
+  mode: 'hybrid'|'vector'|'keyword' = 'hybrid',
+  media = '',
 ): Promise<SearchResult> {
   const { data } = await http.post<SearchResult>('/search', {
     query,
     course_id: courseId,
     top_k: topK,
-    document_id: documentId,
+    document_ids: documentIds.length ? documentIds : null, mode, media: media || null,
   })
   return data
 }

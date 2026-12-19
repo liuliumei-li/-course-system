@@ -26,15 +26,15 @@ def get_llm(streaming: bool = False) -> ChatOpenAI:
 
 
 def generate_answer(
-    question: str, hits: list[dict], history: list[dict[str, str]] | None = None
+    question: str, hits: list[dict], history: list[dict[str, str]] | None = None, mode: str = "qa"
 ) -> str:
     """非流式：一次性返回全文。"""
     chain = get_llm() | StrOutputParser()
-    return chain.invoke(build_messages(question, hits, history))
+    return chain.invoke(build_messages(question, hits, history, mode))
 
 
 async def stream_answer(
-    question: str, hits: list[dict], history: list[dict[str, str]] | None = None
+    question: str, hits: list[dict], history: list[dict[str, str]] | None = None, mode: str = "qa"
 ) -> AsyncIterator[str]:
     """流式：逐块 yield 文本增量。
 
@@ -42,6 +42,6 @@ async def stream_answer(
     首字节在 1 秒内就出来了，用户不会盯着空白等 5 秒。
     """
     llm = get_llm(streaming=True)
-    async for chunk in llm.astream(build_messages(question, hits, history)):
+    async for chunk in llm.astream(build_messages(question, hits, history, mode)):
         if chunk.content:
             yield chunk.content

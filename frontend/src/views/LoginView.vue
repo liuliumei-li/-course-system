@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import StudyArt from '@/components/StudyArt.vue'
+import { Reading } from '@element-plus/icons-vue'
 /**
  * 登录 / 注册页。
  *
  * 一个页面完成两件事，用 tab 切换：演示时不用记两个地址。
- * 注册允许自选角色（学生/教师），这在真实系统里是不允许的——
- * 角色必须由管理员分配。这里是为了让评审老师一个人就能演示两种界面。
+ * 教师注册由后端验证邀请码。
  */
 import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -23,6 +24,7 @@ const form = reactive({
   password: '',
   role: 'student' as 'student' | 'teacher',
   displayName: '',
+  inviteCode: '',
 })
 
 const title = computed(() => (mode.value === 'login' ? '登录' : '注册'))
@@ -30,7 +32,7 @@ const title = computed(() => (mode.value === 'login' ? '登录' : '注册'))
 /** 登录后回到进来时的页面（被 401 踢出来时记了 redirect） */
 function goNext() {
   const redirect = route.query.redirect
-  router.replace(typeof redirect === 'string' && redirect ? redirect : '/courses')
+  router.replace(typeof redirect === 'string' && redirect ? redirect : '/')
 }
 
 async function submit() {
@@ -49,7 +51,12 @@ async function submit() {
       await login(form.username.trim(), form.password)
       ElMessage.success('登录成功')
     } else {
-      await register(form.username.trim(), form.password, form.role, form.displayName.trim())
+      if (form.role === 'teacher' && !form.inviteCode.trim()) {
+        ElMessage.warning('请向管理员获取教师邀请码')
+        return
+      }
+      await register(form.username.trim(), form.password, form.role, form.displayName.trim(), form.inviteCode.trim())
+      form.inviteCode = ''
       ElMessage.success('注册成功，已自动登录')
     }
     goNext()
@@ -70,12 +77,17 @@ function fillDemo(role: 'teacher' | 'student') {
 
 <template>
   <div class="login-page">
+    <div class="welcome">
+      <div class="name"><el-icon><Reading/></el-icon> 知学 AI</div>
+      <StudyArt/>
+      <h2>从课件出发，学完再练。</h2>
+      <p>带着问题读资料，跟着解析回到原文。</p>
+    </div>
     <div class="login-card">
       <header class="brand">
-        <div class="logo">课</div>
         <div>
-          <h1>课程学习 · 智能问答</h1>
-          <p class="sub">登录后进入你的课程</p>
+          <h1>{{ mode === 'login' ? '欢迎回来' : '创建账号' }}</h1>
+          <p class="sub">知学 AI · 课程学习与智能问答</p>
         </div>
       </header>
 
@@ -84,9 +96,9 @@ function fillDemo(role: 'teacher' | 'student') {
         <el-tab-pane label="注册" name="register" />
       </el-tabs>
 
-      <el-form label-position="top" @submit.prevent="submit">
+      <el-form label-position="top" size="large" @submit.prevent="submit">
         <el-form-item label="用户名">
-          <el-input v-model="form.username" placeholder="例如：student" @keyup.enter="submit" />
+          <el-input v-model="form.username" autocomplete="username" placeholder="请输入用户名" />
         </el-form-item>
 
         <el-form-item label="密码">
@@ -95,7 +107,7 @@ function fillDemo(role: 'teacher' | 'student') {
             type="password"
             show-password
             placeholder="至少 6 位"
-            @keyup.enter="submit"
+            :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
           />
         </el-form-item>
 
@@ -106,12 +118,15 @@ function fillDemo(role: 'teacher' | 'student') {
               <el-radio-button value="teacher">教师</el-radio-button>
             </el-radio-group>
           </el-form-item>
+          <el-form-item v-if="form.role === 'teacher'" label="教师邀请码">
+            <el-input v-model="form.inviteCode" type="password" autocomplete="off" placeholder="请向管理员获取" />
+          </el-form-item>
           <el-form-item label="显示名（可选）">
             <el-input v-model="form.displayName" placeholder="例如：李同学" />
           </el-form-item>
         </template>
 
-        <el-button type="primary" class="submit" :loading="submitting" @click="submit">
+        <el-button type="primary" class="submit" :loading="submitting" native-type="submit">
           {{ title }}
         </el-button>
       </el-form>
@@ -189,4 +204,14 @@ h1 {
   font-size: 12px;
   color: var(--app-text-3);
 }
+.login-page{grid-template-columns:minmax(0,490px) minmax(0,440px);justify-content:center;align-content:center;align-items:stretch;place-items:stretch;background:radial-gradient(ellipse at 20% 20%,var(--app-primary-weak),transparent 60%),var(--app-bg)}
+.welcome{background:var(--ai-gradient);color:white;display:flex;flex-direction:column;justify-content:center;padding:36px 40px;border-radius:24px 0 0 24px}
+.name{font-weight:bold;font-size:23px;display:flex;gap:12px;align-items:center}
+.welcome svg:not(.el-icon svg){margin:auto 0;width:100%}
+.welcome h2{font-size:26px;margin:20px 0 0}
+.welcome p{margin:8px 0 0;color:#eff4ff}
+.login-card{max-width:none;min-width:0;padding:42px 40px 32px;border-radius:0 24px 24px 0;box-shadow:0 14px 45px #1b2e670e}
+h1{font-size:26px}.sub{font-size:14px}.submit{height:46px}
+.demo{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+@media(max-width:760px){.login-page{grid-template-columns:minmax(0,440px);padding:16px}.welcome{display:none}.login-card{padding:28px 22px;border-radius:20px}}
 </style>

@@ -8,7 +8,7 @@
 就能从 chunks 重建向量，不用重新解析 PDF。
 """
 
-from datetime import datetime
+from app.core.clock import utc_now
 from app.services import bm25_index, vector_store
 from app.core.config import get_settings
 from app.core.paths import resolve_storage_path, to_storage_relative
@@ -191,7 +191,7 @@ def index_document(document_id: int) -> None:
 
         # ---------- 5. 收尾 ----------
         document.status = "indexed"
-        document.indexed_at = datetime.now()
+        document.indexed_at = utc_now()
         document.error_msg = ""
         session.commit()
         # 新增块之后必须让 BM25 重建，否则新资料搜不到

@@ -30,6 +30,7 @@ from app.core.deps import (
     require_student,
     require_teacher,
 )
+from app.core.clock import school_time
 from app.db.models import Conversation, Course, CourseMember, Document, User
 from app.db.session import get_db
 from app.core.paths import resolve_storage_path, to_storage_relative
@@ -193,7 +194,7 @@ def list_members(
     )
     return [
         {"user_id": u.id, "username": u.username, "display_name": u.display_name,
-         "joined_at": m.created_at.isoformat()}
+         "joined_at": school_time(m.created_at).isoformat()}
         for m, u in rows
     ]
 

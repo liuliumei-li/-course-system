@@ -12,6 +12,8 @@ from app.db.models import (  # noqa: F401  （导入即注册，变量本身不�
     Conversation,
     Course,
     Document,
+    LearningDemo,
     Message,
+    Practice,
     User,
 )

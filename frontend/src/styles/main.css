@@ -56,3 +56,36 @@ html.dark {
 *::-webkit-scrollbar-track {
   background: transparent;
 }
+
+
+:root,html.dark {
+  --el-color-primary: var(--app-primary);
+  --el-color-primary-light-9: var(--app-primary-weak);
+  --el-border-radius-base: 9px;
+  --el-font-family: inherit;
+  --el-text-color-primary:var(--app-text);
+  --el-text-color-regular:var(--app-text-2);
+  --el-text-color-secondary:var(--app-text-3);
+  font-variant-numeric:tabular-nums;
+  caret-color:var(--app-primary);
+  scroll-padding-top:calc(var(--app-header-h) + 12px);
+}
+.workspace :is(.actions,.toolbar,.search-bar) .el-button+.el-button {margin-left:0}
+.el-button--primary:not(.is-link,.is-text,.is-plain,.is-disabled) { background:var(--ai-gradient);border:none;color:white }
+.el-button--primary:not(.is-disabled):hover {filter:brightness(1.09)}
+.el-button:not(.is-link,.el-button--small){min-height:38px}
+.el-dialog{max-width:94vw}
+.el-message-box{max-width:92vw}
+:focus-visible{outline:3px solid var(--app-primary);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+@media(max-width:760px){
+  .workspace .page {padding:14px;min-width:0}
+  .workspace .toolbar,.workspace .toolbar .left,.workspace .actions,.workspace .search-bar {flex-wrap:wrap;gap:8px}
+  .workspace .search-bar .scope-select {width:100%}
+  .workspace .search-bar .scope-input {flex:1 1 145px}
+
+  .workspace .el-drawer.rtl {width:94vw!important}
+  .workspace .el-button:not(.is-link) {min-height:44px}
+  .workspace .el-tabs__item {padding:0 10px}
+}
+::selection{color:var(--app-text);background:color-mix(in srgb,var(--app-primary) 24%,var(--app-surface))}

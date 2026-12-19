@@ -114,6 +114,9 @@ export interface AskResponse {
 
 /** 检索命中的一个片段。对应后端 SearchHit。 */
 export interface SearchHit {
+  bm25?: number | null
+  rerank_score?: number | null
+  rrf?: number | null
   /** 形如 "1:23"，即 文档id:块序号 */
   chunk_id: string
   doc_name: string
@@ -128,6 +131,8 @@ export interface SearchHit {
 
 /** 检索结果。对应后端 SearchResponse。 */
 export interface SearchResult {
+  terms: string[]
+  elapsed_ms: number
   query: string
   course_id: number
   /** 实际命中条数，可能少于请求的 top_k */
@@ -151,7 +156,7 @@ export interface AnalyticsQuestion {
   question: string
   asked_at: string
   /** true 表示这个问题被拒答了（资料里没有） */
-  refused: boolean
+  refused: boolean | null
 }
 
 /** 学情：按天统计 */
@@ -184,7 +189,10 @@ export interface User {
   created_at: string
 }
 
-/** 会话。对应后端 ConversationOut。 */export interface Conversation {
+/** 会话。对应后端 ConversationOut。 */
+export interface Conversation {
+  scope?: {document_ids?:number[];chunk_id?:string;position?:number}
+  read_only: boolean
   id: number
   course_id: number
   /** 标题取首次提问的前 20 字 */

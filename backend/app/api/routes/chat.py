@@ -1,5 +1,6 @@
 """问答接口：检索 → 生成 → 落库。非流式与 SSE 流式各一个。"""
 
+import re
 import json
 import time
 from typing import Any
@@ -11,12 +12,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.deps import assert_course_access, get_current_user
-from app.db.models import Conversation, Course, Message, User
+from app.db.models import Chunk, ConversationScope, Document, Conversation, Course, Message, User
 from app.db.session import SessionLocal, get_db
 from app.schemas.chat import AskRequest, AskResponse, SourceRef
+from app.services.rag.scope import indexed_ids
 from app.services.rag.chain import generate_answer, stream_answer
 from app.services.rag.prompt import strip_location_prefix
-from app.services.rag.retriever import retrieve
+from app.services.rag.retriever import lacks_evidence, retrieve
 
 router = APIRouter()
 settings = get_settings()
@@ -27,20 +29,8 @@ REFUSAL_TEXT = "资料中未涉及相关内容。建议换个问法，或确认�
 # 再多会明显增加 token 成本，而追问通常只需要上一两轮
 HISTORY_TURNS = 6
 
-def _best_score(hits: list[dict[str, Any]]) -> float:
-    """取候选池里最高的余弦相似度，用于拒答判断。
-
-    两个坑：
-    1. 混合检索后不能再用 hits[0]["score"]：排序依据是 RRF，第一名可能是
-       BM25 命中的块（余弦分 0.0），拿它判断会"永远拒答"。
-    2. 开了重排后，还要用 pool_best：重排分是 sigmoid 值，和 0.48 的余弦阈值
-       不是同一个尺度；而且重排会把某些余弦高分但排序靠后的块挤出前 5，
-       如果只看返回的 5 条，拒答行为会莫名其妙地变化。
-    """
-    return max(
-        (float(h.get("pool_best") or h["score"]) for h in hits),
-        default=0.0,
-    )
+def _model_refused(text: str) -> bool:
+    return text.strip().strip('。.!！"“”') == "资料中未涉及相关内容"
 
 
 def _source_dict(hit: dict[str, Any]) -> dict[str, Any]:
@@ -58,7 +48,7 @@ def _source_dict(hit: dict[str, Any]) -> dict[str, Any]:
         "page_no": hit.get("page_no", 0),
         # 位置抽象：前端优先读这两个字段（第 N 页 / 12:34）
         "location_type": hit.get("location_type", "page"),
-        "location_value": int(hit.get("location_value") or hit.get("page_no") or 0),
+        "location_value": int(hit.get("location_value") or (0 if hit.get("location_type") == "time" else hit.get("page_no")) or 0),
         # 原文片段：引用面板据此显示"模型到底读了什么"，让用户能核验。
         # 去掉内部的《文档名》位置 前缀，并截断——整段原文进 JSON 会让
         # 历史消息的体积膨胀好几倍，而用户核验只需要看开头。
@@ -79,6 +69,58 @@ def _assert_can_ask(db: Session, payload: AskRequest, user: User) -> None:
     assert_course_access(course, user, db)
 
 
+def _checked(answer, hits):
+    if _model_refused(answer):
+        return answer, True
+    parts = re.split(r"(```[\s\S]*?```|`[^`\n]*`)", answer)
+    cited = False
+
+    def check(match):
+        nonlocal cited
+        if 1 <= int(match[1]) <= len(hits):
+            cited = True
+            return match[0]
+        return "（编号无效）"
+
+    for i in range(0, len(parts), 2):
+        parts[i] = re.sub(r"\[([0-9]{1,12})\](?!\()", check, parts[i])
+    if not cited:
+        return "回答缺少可核对的出处，请换个问法或缩小资料范围。", True
+    return "".join(parts), False
+
+
+def _scope(payload):
+    return payload.model_dump(include={"document_ids", "chunk_id", "position"}, exclude_none=True)
+
+
+def _materials(db, payload):
+    if payload.chunk_id:
+        doc, index = map(int, payload.chunk_id.split(":"))
+        if payload.position is not None or payload.document_ids not in (None, [doc]):
+            raise HTTPException(400, "片段与范围冲突")
+        payload.document_ids = [doc]
+    if payload.document_ids:
+        payload.document_ids = sorted(set(payload.document_ids))
+    ids = indexed_ids(db, payload.course_id, payload.document_ids)
+    whole = payload.mode == "summary" and payload.position is None and not payload.chunk_id
+    if not whole and payload.position is None and not payload.chunk_id:
+        return ids, None
+    if not whole and (not payload.document_ids or len(ids) != 1):
+        raise HTTPException(400, "定位时请选择一份课件")
+    rows = db.query(Chunk, Document.filename).join(Document, Document.id == Chunk.document_id).filter(
+        Chunk.course_id == payload.course_id, Chunk.document_id.in_(ids))
+    if not whole:
+        rows = rows.filter(Chunk.chunk_index == index if payload.chunk_id else Chunk.location_value == payload.position)
+    hits = [dict(chunk_id=f"{c.document_id}:{c.chunk_index}", doc_name=name, page_no=c.page_no,
+                 location_type=c.location_type, location_value=c.location_value, text=c.content, score=0.)
+            for c, name in rows.order_by(Chunk.document_id, Chunk.chunk_index).limit(301)]
+    if len(hits) > 300 or sum(len(h["text"]) for h in hits) > 80000:
+        raise HTTPException(400, "资料较长，请缩小课件范围后分批总结")
+    if not hits:
+        raise HTTPException(400, "当前位置没有可用原文，请重新选择")
+    return ids, hits
+
+
 def _get_or_create_conversation(
     db: Session, payload: AskRequest, user: User
 ) -> Conversation:
@@ -96,6 +138,8 @@ def _get_or_create_conversation(
             raise HTTPException(status_code=403, detail="只能在自己创建的会话里提问")
         if conversation.course_id != payload.course_id:
             raise HTTPException(status_code=400, detail="会话与课程不匹配")
+        if conversation.scope != _scope(payload):
+            raise HTTPException(400, "提问范围已变化，请新建对话")
         return conversation
 
     conversation = Conversation(
@@ -103,6 +147,8 @@ def _get_or_create_conversation(
         user_id=user.id,
         title=payload.query[:20],
     )
+    if _scope(payload):
+        conversation.scope_row = ConversationScope(value=_scope(payload))
     db.add(conversation)
     db.commit()
     db.refresh(conversation)
@@ -118,9 +164,13 @@ def _load_history(db: Session, conversation_id: int) -> list[dict[str, str]]:
         select(Message)
         .where(Message.conversation_id == conversation_id)
         .order_by(Message.id.desc())
-        .limit(HISTORY_TURNS)
+        .limit(HISTORY_TURNS + 12)
     ).all()
-    return [{"role": m.role, "content": m.content} for m in reversed(rows)]
+    recent = [{"role": m.role, "content": m.content} for m in reversed(rows[:HISTORY_TURNS])]
+    topics = [m.content[:60] for m in reversed(rows[HISTORY_TURNS:]) if m.role == "user"]
+    if topics:
+        recent.insert(0, {"role": "user", "content": "之前的问题摘要（仅供理解指代）：" + "；".join(topics)})
+    return recent
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -136,19 +186,20 @@ def ask(
 ) -> AskResponse:
     started = time.perf_counter()
     _assert_can_ask(db, payload, user)
+    ids, direct = _materials(db, payload)
 
     conversation = _get_or_create_conversation(db, payload, user)
     history = _load_history(db, conversation.id)   # 先取历史，再存本次问题
 
-    hits = retrieve(payload.query, payload.course_id, settings.context_top_k, history=history)
-    refused = (not hits) or _best_score(hits) < settings.min_relevance_score
+    hits = direct or retrieve(payload.query, payload.course_id, settings.context_top_k, history=history, document_id=ids)
+    refused = direct is None and lacks_evidence(hits)
 
     if refused:
         answer_text = REFUSAL_TEXT
         used_hits: list[dict[str, Any]] = []
     else:
-        answer_text = generate_answer(payload.query, hits, history)
-        used_hits = hits
+        answer_text, refused = _checked(generate_answer(payload.query, hits, history, payload.mode), hits)
+        used_hits = [] if refused else hits
 
     latency_ms = int((time.perf_counter() - started) * 1000)
 
@@ -187,12 +238,13 @@ def ask_stream(
     """
     started = time.perf_counter()
     _assert_can_ask(db, payload, user)
+    ids, direct = _materials(db, payload)
 
     conversation = _get_or_create_conversation(db, payload, user)
     history = _load_history(db, conversation.id)
 
-    hits = retrieve(payload.query, payload.course_id, settings.context_top_k, history=history)
-    refused = (not hits) or _best_score(hits) < settings.min_relevance_score
+    hits = direct or retrieve(payload.query, payload.course_id, settings.context_top_k, history=history, document_id=ids)
+    refused = direct is None and lacks_evidence(hits)
 
     used_hits = [] if refused else hits
     sources = [_source_dict(h) for h in used_hits]
@@ -212,9 +264,14 @@ def ask_stream(
             pieces.append(REFUSAL_TEXT)
             yield _sse("delta", {"text": REFUSAL_TEXT})
         else:
-            async for piece in stream_answer(payload.query, used_hits, history):
+            async for piece in stream_answer(payload.query, used_hits, history, payload.mode):
                 pieces.append(piece)
                 yield _sse("delta", {"text": piece})
+
+        # 检索通过阈值不代表资料确实能回答，模型也可能明确拒答。
+        final, final_refusal = (REFUSAL_TEXT, True) if refused else _checked("".join(pieces), used_hits)
+        if final_refusal and sources:
+            yield _sse("sources", {"sources": []})
 
         # 2) 落库用独立 session：请求的 db 在流结束后才销毁，
         #    长时间流式传输期间它的状态不好把握，单开一个更干净
@@ -224,8 +281,8 @@ def ask_stream(
             message = Message(
                 conversation_id=conversation_id,
                 role="assistant",
-                content="".join(pieces),
-                sources=sources or None,
+                content=final,
+                sources=None if final_refusal else sources or None,
                 latency_ms=latency_ms,
             )
             session.add(message)
@@ -242,7 +299,8 @@ def ask_stream(
                 "message_id": message_id,
                 "conversation_id": conversation_id,  # ← 新增
                 "latency_ms": latency_ms,
-                "refused": refused,
+                "refused": final_refusal,
+                "answer": final,
             },
         )
 

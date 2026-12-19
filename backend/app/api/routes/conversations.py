@@ -6,12 +6,13 @@
         但只能删自己发起的会话，不能删学生的记录
 """
 
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import assert_course_access, assert_course_owner, get_current_user
-from app.db.models import Conversation, Course, Message, User
+from app.db.models import Conversation, Course, CourseMember, Message, User
 from app.db.session import get_db
 from app.schemas.conversation import ConversationOut, MessageOut
 
@@ -23,7 +24,7 @@ def list_conversations(
     course_id: int | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> list[Conversation]:
+) -> list[ConversationOut]:
     """列表本身就是权限边界，不能"全查再让前端过滤"。
 
     - 学生：只看自己的
@@ -33,20 +34,26 @@ def list_conversations(
     stmt = select(Conversation).order_by(Conversation.id.desc())
 
     if user.role == "student":
-        stmt = stmt.where(Conversation.user_id == user.id)
+        stmt = stmt.join(Course, Course.id == Conversation.course_id).join(
+            CourseMember, CourseMember.course_id == Course.id
+        ).where(Conversation.user_id == user.id, CourseMember.user_id == user.id,
+                Course.is_published.is_(True))
         if course_id is not None:
             stmt = stmt.where(Conversation.course_id == course_id)
-        return list(db.scalars(stmt))
-
-    # 老师：没有 course_id 时返回空列表，避免"不指定课程"变成全量导出
-    if course_id is None:
-        return []
-    course = db.get(Course, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail=f"课程 {course_id} 不存在")
-    assert_course_owner(course, user)
-    stmt = stmt.where(Conversation.course_id == course_id)
-    return list(db.scalars(stmt))
+    else:
+        if course_id is None:
+            return []
+        course = db.get(Course, course_id)
+        if course is None:
+            raise HTTPException(status_code=404, detail=f"课程 {course_id} 不存在")
+        assert_course_owner(course, user)
+        stmt = stmt.where(Conversation.course_id == course_id)
+    result = []
+    for row in db.scalars(stmt):
+        item = ConversationOut.model_validate(row)
+        item.read_only = row.user_id != user.id
+        result.append(item)
+    return result
 
 
 def _load_conversation(conversation_id: int, user: User, db: Session) -> Conversation:
@@ -81,6 +88,23 @@ def list_messages(
     )
 
 
+class Rename(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
+@router.patch("/{conversation_id}", response_model=ConversationOut)
+def rename_conversation(conversation_id: int, payload: Rename, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    conversation = _load_conversation(conversation_id, user, db)
+    if conversation.user_id != user.id:
+        raise HTTPException(403, "只能修改自己的会话")
+    if not payload.title.strip():
+        raise HTTPException(400, "标题不能为空")
+    conversation.title = payload.title.strip()
+    db.commit()
+    return conversation
+
+
 @router.delete(
     "/{conversation_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -96,10 +120,7 @@ def delete_conversation(
     即使是老师，也只能删"自己发起"的会话——学生问过什么，
     是教学数据，不该被老师一键抹掉。
     """
-    conversation = db.get(Conversation, conversation_id)
-    if conversation is None:
-        raise HTTPException(status_code=404, detail=f"会话 {conversation_id} 不存在")
-
+    conversation = _load_conversation(conversation_id, user, db)
     if conversation.user_id != user.id:
         raise HTTPException(status_code=403, detail="只能删除自己发起的会话")
 

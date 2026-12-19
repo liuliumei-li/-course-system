@@ -10,10 +10,14 @@ from app.api.routes import (
     courses,
     documents,
     health,
+    learning,
+    practice,
     search,
 )
 
 api_router = APIRouter()
+api_router.include_router(learning.router, prefix="/courses/{course_id}/learning", tags=["learning"])
+api_router.include_router(practice.router, prefix="/courses/{course_id}/practice", tags=["practice"])
 
 # 系统
 api_router.include_router(health.router, tags=["system"])

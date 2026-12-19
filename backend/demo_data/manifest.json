@@ -1,0 +1,78 @@
+{
+  "documents": [
+    {
+      "id": 3,
+      "filename": "第4章-需求工程.pptx",
+      "stored_path": "uploads/1/7b5dfd2a588b4b758c94371c3e29b7c3.pptx",
+      "media_type": "pptx",
+      "converted_path": "uploads/1/7b5dfd2a588b4b758c94371c3e29b7c3.pdf",
+      "page_count": 6,
+      "duration_sec": null
+    },
+    {
+      "id": 4,
+      "filename": "第5章-软件测试.docx",
+      "stored_path": "uploads/1/92d81c4b389d4f6187b817b64ec98df3.docx",
+      "media_type": "docx",
+      "converted_path": "uploads/1/92d81c4b389d4f6187b817b64ec98df3.pdf",
+      "page_count": 1,
+      "duration_sec": null
+    },
+    {
+      "id": 5,
+      "filename": "第4章-UML用例图.mp4",
+      "stored_path": "uploads/1/66d5cc459430413786c62ad6eff79fb8.mp4",
+      "media_type": "video",
+      "converted_path": "",
+      "page_count": 0,
+      "duration_sec": 358.4
+    },
+    {
+      "id": 6,
+      "filename": "第3章-软件需求.pdf",
+      "stored_path": "uploads/1/d3a87be12198454f87a6eb08ea78ce21.pdf",
+      "media_type": "pdf",
+      "converted_path": "",
+      "page_count": 70,
+      "duration_sec": null
+    },
+    {
+      "id": 7,
+      "filename": "第1章-软件工程_AI时代导论补充版_v5.pdf",
+      "stored_path": "uploads/1/82c2397f193845ce959e9413920c1d79.pdf",
+      "media_type": "pdf",
+      "converted_path": "",
+      "page_count": 44,
+      "duration_sec": null
+    },
+    {
+      "id": 8,
+      "filename": "第2章-软件过程.pdf",
+      "stored_path": "uploads/1/b1729ade2e744120a39f45f1e7cdd3f1.pdf",
+      "media_type": "pdf",
+      "converted_path": "",
+      "page_count": 43,
+      "duration_sec": null
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "什么是需求工程？"
+    },
+    {
+      "role": "assistant",
+      "content": "需求工程是系统地获取、分析、记录和管理需求的过程，目的是让开发团队和涉众对系统要做什么达成一致。[1]",
+      "citation": "3:0"
+    },
+    {
+      "role": "user",
+      "content": "常用的需求获取方法有哪些？"
+    },
+    {
+      "role": "assistant",
+      "content": "可以访谈涉众、发放问卷、现场观察工作流程，也可以分析现有制度和表单。[1]",
+      "citation": "3:1"
+    }
+  ]
+}

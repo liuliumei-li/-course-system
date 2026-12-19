@@ -130,7 +130,7 @@ def query(
     query_embedding: list[float],
     course_id: int,
     top_k: int = 5,
-    document_id: int | None = None,
+    document_id: int | set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """向量检索。
 
@@ -143,12 +143,13 @@ def query(
         return []
 
     q = _normalize(np.asarray(query_embedding, dtype=np.float32).reshape(1, -1))[0]
+    ids = document_id if isinstance(document_id, set) else {document_id}
     scores = vectors @ q  # 都已归一化，内积 = 余弦相似度
 
     allowed = np.array(
         [
             m["course_id"] == int(course_id)
-            and (document_id is None or int(m.get("document_id", -1)) == int(document_id))
+            and (document_id is None or int(m.get("document_id", -1)) in ids)
             for m in meta
         ]
     )
@@ -167,7 +168,7 @@ def query(
             # 位置抽象：老元数据没有这两个字段时按 page 兜底
             "location_type": meta[i].get("location_type", "page"),
             "location_value": int(
-                meta[i].get("location_value") or meta[i].get("page_no") or 0
+                meta[i].get("location_value", meta[i].get("page_no", 0))
             ),
             "score": float(scores[i]),
         }

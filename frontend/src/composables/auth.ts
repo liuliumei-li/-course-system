@@ -69,12 +69,14 @@ export async function register(
   password: string,
   role: 'student' | 'teacher',
   displayName = '',
+  inviteCode = '',
 ): Promise<User> {
   const { data } = await http.post<AuthResponse>('/auth/register', {
     username,
     password,
     role,
     display_name: displayName,
+    invite_code: role === 'teacher' ? inviteCode : undefined,
   })
   return applyAuth(data)
 }

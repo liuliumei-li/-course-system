@@ -10,7 +10,9 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { http } from '@/api/client'
+import { courses } from '@/composables/workspace'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { getAnalytics } from '@/api/analytics'
 import type { CourseAnalytics } from '@/api/types'
@@ -33,6 +35,26 @@ const maxDailyCount = computed(() =>
   Math.max(1, ...(data.value?.daily.map((d) => d.count) ?? [1])),
 )
 
+const demoApi = '/courses/' + courseId.value + '/learning/demo'
+const hasDemo = ref<boolean>()
+const updating = ref(false)
+
+async function toggleDemo() {
+  const remove = hasDemo.value
+  if (remove) {
+    try { await ElMessageBox.confirm('清除本课程的 10 份模拟档案？个人练习会保留。', '清除模拟数据') }
+    catch { return }
+  }
+  updating.value = true
+  try {
+    if (remove) await http.delete(demoApi)
+    else await http.post(demoApi)
+    hasDemo.value = !remove
+    ElMessage.success(remove ? '模拟档案已清除' : '学生可在错题页切换到模拟档案')
+  } catch (e) { ElMessage.error((e as Error).message) }
+  finally { updating.value = false }
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -53,18 +75,29 @@ function openConversation(id: number) {
   router.push({ path: `/courses/${courseId.value}/chat`, query: { conversation: String(id) } })
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  if (data.value && courses.value.find(c => c.id === courseId.value)?.code === 'SE2026') {
+    try { hasDemo.value = (await http.get(demoApi)).data.has_demo }
+    catch (e) { ElMessage.error((e as Error).message) }
+  }
+})
 </script>
 
 <template>
   <div class="page" v-loading="loading">
     <div class="toolbar">
       <div class="left">
-        <el-button text @click="router.push(`/courses/${courseId.value}`)">← 返回资料</el-button>
+        <el-button text @click="router.push(`/courses/${courseId}`)">← 返回资料</el-button>
         <h2>{{ data?.course_name ?? '学情监控' }}</h2>
         <el-tag size="small" type="warning">教师视角</el-tag>
       </div>
-      <el-button @click="load">刷新</el-button>
+      <div>
+        <el-button v-if="hasDemo !== undefined" text :loading="updating" @click="toggleDemo">
+          {{ hasDemo ? '清除模拟数据' : '生成模拟数据' }}
+        </el-button>
+        <el-button @click="load">刷新</el-button>
+      </div>
     </div>
 
     <el-alert v-if="error" :title="error" type="warning" show-icon :closable="false" />
@@ -131,21 +164,21 @@ onMounted(load)
       <!-- 最近提问 -->
       <section class="panel">
         <h3>最近的学生提问</h3>
-        <p class="hint">标记「已拒答」的，说明资料里没找到依据——这些正是该补的内容</p>
+        <p class="hint">仅统计当前选课学生的提问。未完成的回答计入提问总数，不计入拒答次数。</p>
 
         <el-table v-if="data.recent_questions.length" :data="data.recent_questions" stripe>
           <el-table-column prop="student" label="学生" width="110" />
           <el-table-column prop="question" label="问题" min-width="280" show-overflow-tooltip />
           <el-table-column label="结果" width="100">
             <template #default="{ row }">
-              <el-tag :type="row.refused ? 'danger' : 'success'" size="small">
-                {{ row.refused ? '已拒答' : '已回答' }}
+              <el-tag :type="row.refused === null ? 'info' : row.refused ? 'danger' : 'success'" size="small">
+                {{ row.refused === null ? '未完成' : row.refused ? '已拒答' : '已回答' }}
               </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="时间" width="170">
             <template #default="{ row }">
-              {{ new Date(row.asked_at).toLocaleString() }}
+              {{ new Date(row.asked_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) }}
             </template>
           </el-table-column>
           <el-table-column label="操作" width="90">
@@ -343,5 +376,10 @@ onMounted(load)
 .trend-date {
   font-size: 11px;
   color: var(--app-text-3);
+}
+@media(max-width:820px){
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .columns{grid-template-columns:100%}
+  .panel{min-width:0;overflow:auto}
 }
 </style>

@@ -6,7 +6,7 @@
   但数据库里没有这一列）。
 """
 
-from datetime import datetime
+from app.core.clock import SchoolTime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -40,4 +40,4 @@ class CourseOut(BaseModel):
     code: str
     description: str
     is_published: bool = True
-    created_at: datetime
+    created_at: SchoolTime

@@ -1,9 +1,14 @@
 """检索接口的请求/响应模型。"""
 
-from pydantic import BaseModel, Field
+from typing import Literal
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class SearchRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    mode: Literal["keyword", "vector", "hybrid"] = "hybrid"
+    document_ids: list[int] | None = Field(default=None, min_length=1, max_length=100)
+    media: Literal["pdf", "pptx", "docx", "video"] | None = None
     query: str = Field(min_length=1, max_length=200, description="用户问题，1–200 字")
     course_id: int = Field(description="限定在某门课程内检索")
     # 非空表示只在这一份课件里检索（"本课件检索"）；空表示整个课程
@@ -13,6 +18,9 @@ class SearchRequest(BaseModel):
 
 
 class SearchHit(BaseModel):
+    bm25: float | None = None
+    rerank_score: float | None = None
+    rrf: float | None = None
     chunk_id: str      # 形如 "1:12"，即 文档id:块序号
     doc_name: str      # 《第3章-软件需求》 里的书名号内部分
     page_no: int       # 老字段，保留兼容
@@ -24,6 +32,8 @@ class SearchHit(BaseModel):
 
 
 class SearchResponse(BaseModel):
+    terms: list[str] = []
+    elapsed_ms: int = 0
     query: str
     course_id: int
     total: int                       # 实际命中条数（可能少于 top_k）

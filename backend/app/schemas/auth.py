@@ -1,6 +1,6 @@
 """认证相关的请求/响应模型。"""
 
-from datetime import datetime
+from app.core.clock import SchoolTime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -8,8 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class RegisterRequest(BaseModel):
     username: str = Field(min_length=2, max_length=64, description="登录名，全局唯一")
     password: str = Field(min_length=6, max_length=72, description="密码，至少 6 位")
-    # 课程项目允许自助选择角色，方便演示两种界面。
-    # 真实系统里角色必须由管理员分配，不能自己选。
+    invite_code: str = Field(default="", max_length=128, repr=False)
     role: str = Field(default="student", pattern="^(student|teacher)$")
     display_name: str = Field(default="", max_length=64, description="展示名，可空")
 
@@ -26,7 +25,7 @@ class UserOut(BaseModel):
     username: str
     role: str
     display_name: str
-    created_at: datetime
+    created_at: SchoolTime
 
 
 class TokenResponse(BaseModel):

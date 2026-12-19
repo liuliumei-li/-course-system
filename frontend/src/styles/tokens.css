@@ -7,22 +7,23 @@
 
 :root {
   /* ---- 中性色 ---- */
-  --app-bg: #f7f8fa;          /* 页面底色 */
+  --ai-gradient: linear-gradient(115deg, #325bdc, #7144db);
+  --app-bg: #f4f6fc;          /* 页面底色 */
   --app-surface: #ffffff;     /* 卡片/气泡 */
   --app-surface-2: #f2f3f5;   /* 次级背景、hover */
   --app-surface-3: #e9ebef;   /* 再深一层，用于选中态 */
-  --app-border: #eceef1;
+  --app-border: #e5eaf4;
   --app-border-strong: #dfe2e7;
 
   /* ---- 文本 ---- */
-  --app-text: #1f2329;
-  --app-text-2: #5c6470;
-  --app-text-3: #8f959e;
+  --app-text: #182443;
+  --app-text-2: #50607c;
+  --app-text-3: #657490;
 
   /* ---- 主色 ---- */
-  --app-primary: #3370ff;
-  --app-primary-hover: #2b62e0;
-  --app-primary-weak: #eaf1ff;   /* 主色的浅底，用于用户气泡、选中项 */
+  --app-primary: #4059df;
+  --app-primary-hover: #3044c2;
+  --app-primary-weak: #edf0ff;   /* 主色的浅底，用于用户气泡、选中项 */
 
   /* ---- 圆角 ---- */
   --app-r-sm: 8px;
@@ -41,7 +42,7 @@
   --app-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
 
   /* ---- 布局尺寸 ---- */
-  --app-header-h: 60px;
+  --app-header-h: 68px;
   --app-sidebar-w: 264px;
   --app-citation-w: 320px;
   --app-content-max: 760px; /* 对话流最大宽度，太宽会难读 */
@@ -58,9 +59,9 @@ html.dark {
 
   --app-text: #e7e9ec;
   --app-text-2: #a8b0bb;
-  --app-text-3: #6e7783;
+  --app-text-3: #a1aec6;
 
-  --app-primary: #4c8dff;
+  --app-primary: #96b5ff;
   --app-primary-hover: #6aa1ff;
   --app-primary-weak: #18233a;
 

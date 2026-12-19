@@ -20,10 +20,13 @@ export interface StreamHandlers {
     message_id: number
     conversation_id: number
     latency_ms: number
+    answer?: string
     refused: boolean
   }) => void
 }
 export interface AskPayload {
+  mode?:string
+  document_ids?:number[];chunk_id?:string;position?:number
   query: string
   course_id: number
   /** 不传则新建会话；传了就在该会话里继续追问 */
@@ -68,6 +71,8 @@ export async function askStream(
   // stream: true 很关键：一个中文字符占 3 字节，可能被切在两次 read 之间，
   // 不开流式解码会解出乱码
   const decoder = new TextDecoder('utf-8')
+  let completed=false
+  const checked={...handlers,onDone(data:Parameters<NonNullable<StreamHandlers['onDone']>>[0]){completed=true;handlers.onDone?.(data)}}
   let buffer = ''
 
   for (;;) {
@@ -81,10 +86,11 @@ export async function askStream(
     while (sep !== -1) {
       const frame = buffer.slice(0, sep)
       buffer = buffer.slice(sep + 2)
-      handleFrame(frame, handlers)
+      handleFrame(frame, checked)
       sep = buffer.indexOf('\n\n')
     }
   }
+  if(!completed)throw new Error('回答中断，请重试')
 }
 
 /** 解析一帧：读取 event 行和 data 行 */

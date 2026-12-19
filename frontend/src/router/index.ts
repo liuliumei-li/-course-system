@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-import { getToken } from '@/composables/auth'
+import { getToken, currentUser, loadMe } from '@/composables/auth'
 
 const router = createRouter({
   /**
@@ -9,8 +9,7 @@ const router = createRouter({
    */
   history: createWebHistory(),
   routes: [
-    // 根路径重定向到课程页
-    { path: '/', redirect: '/courses' },
+    { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
 
     {
       path: '/login',
@@ -35,6 +34,23 @@ const router = createRouter({
       component: () => import('@/views/DocumentsView.vue'),
     },
     {
+      path: '/courses/:id/search',
+      name: 'search',
+      component: () => import('@/views/SearchView.vue'),
+    },
+    {
+      path: '/courses/:id/learning',
+      name: 'learning',
+      meta: { role: 'student' },
+      component: () => import('@/views/LearningView.vue'),
+    },
+    {
+      path: '/courses/:id/practice',
+      name: 'practice',
+      meta: { role: 'student' },
+      component: () => import('@/views/PracticeView.vue'),
+    },
+    {
       path: '/courses/:id/chat',
       name: 'chat',
       component: () => import('@/views/ChatView.vue'),
@@ -42,6 +58,7 @@ const router = createRouter({
     {
       path: '/courses/:id/analytics',
       name: 'analytics',
+      meta: { role: 'teacher' },
       component: () => import('@/views/AnalyticsView.vue'),
     },
 
@@ -50,17 +67,19 @@ const router = createRouter({
   ],
 })
 
-/**
- * 全局前置守卫：没登录就踢到登录页，并把原地址记下来。
- *
- * 只判断"有没有 token"，不在这里请求 /auth/me——
- * 守卫里做异步请求会让每次跳转都卡一下，而且 token 过期的情况
- * axios 拦截器（401）已经兜住了。
- */
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   if (to.meta.public) return true
-  if (getToken()) return true
-  return { path: '/login', query: { redirect: to.fullPath } }
+  const login = { path: '/login', query: { redirect: to.fullPath } }
+  if (!getToken()) return login
+  if (!to.meta.role) return true
+  try {
+    const user = currentUser() ?? await loadMe()
+    if (!user) return login
+    if (user.role !== to.meta.role) return { name: 'documents', params: { id: to.params.id } }
+    return true
+  } catch {
+    return getToken() ? '/courses' : login
+  }
 })
 
 export default router

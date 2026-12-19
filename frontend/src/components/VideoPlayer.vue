@@ -1,72 +1,50 @@
 <script setup lang="ts">
-/**
- * 视频播放器：支持"从指定秒数开始播放"。
- *
- * 关键点是 seek 的时机：metadata 没加载完时设置 currentTime 无效，
- * 所以要么等 loadedmetadata 事件，要么在已经就绪（readyState >= 1）时直接设。
- * 另外自动播放常被浏览器策略拦截，这里 catch 掉，不弹错误。
- */
-import { onMounted, ref } from 'vue'
-
-const props = defineProps<{
-  src: string
-  /** 起始秒数；0 表示从头播 */
-  start?: number
-}>()
-
-const video = ref<HTMLVideoElement | null>(null)
-
-function seekToStart() {
-  const el = video.value
-  if (!el) return
-  const seconds = props.start ?? 0
-  if (seconds > 0) {
-    el.currentTime = seconds
-    // 浏览器可能因为"没有用户手势"拒绝自动播放，静默忽略即可
-    el.play().catch(() => undefined)
-  }
+import {onMounted,ref,watch,nextTick} from 'vue'
+import {http} from '@/api/client'
+const props=defineProps<{src:string;doc:number;start:number}>()
+defineEmits<{ask:[id:string]}>()
+type Segment={chunk_id:string;start:number;text:string}
+const rows=ref<Segment[]>([]),video=ref<HTMLVideoElement>(),list=ref<HTMLElement>()
+const active=ref(-1),duration=ref(0),status=ref('正在读取转写…')
+function time(n:number){return Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0')}
+function update(){
+  const t=video.value?.currentTime??props.start
+  active.value=rows.value.reduce((a,r,i)=>r.start<=t?i:a,-1)
 }
-
-onMounted(() => {
-  const el = video.value
-  if (!el) return
-  if (el.readyState >= 1) {
-    seekToStart()
-  } else {
-    el.addEventListener('loadedmetadata', seekToStart, { once: true })
-  }
+function seek(seconds:number){
+  if(!video.value)return
+  duration.value=video.value.duration
+  if(!video.value.readyState)return
+  video.value.currentTime=seconds
+  update()
+}
+watch(active,async()=>{await nextTick();list.value?.querySelector('.active')?.scrollIntoView({block:'nearest'})})
+onMounted(async()=>{
+  try{
+    rows.value=(await http.get<Segment[]>('/documents/'+props.doc+'/segments')).data
+    status.value='此视频暂无可用转写'
+    update()
+  }catch{status.value='转写加载失败，仍可播放视频'}
 })
 </script>
-
 <template>
-  <div class="player-wrap">
-    <video ref="video" :src="src" controls preload="metadata" class="player" />
-    <p class="hint">可从引用时间点继续播放，也可拖动进度条</p>
-  </div>
+<video ref="video" :src="src" controls preload="metadata" @loadedmetadata="seek(start)" @timeupdate="update"/>
+<div v-if="rows.length">
+  <el-button :disabled="active<=0" @click="seek(rows[active-1]!.start)">上一段</el-button>
+  <el-button :disabled="active>=rows.length-1" @click="seek(rows[active+1]!.start)">下一段</el-button>
+  <el-button type="primary" :disabled="active<0" @click="$emit('ask',rows[active]!.chunk_id)">就此段提问</el-button>
+  <p>点击转写跳转，结束时间按下一段起点或片尾估算。</p>
+</div>
+<p v-else>{{status}}</p>
+<div class="transcript" ref="list">
+  <button v-for="(r,i) in rows" :key="r.chunk_id" :class="{active:i===active}" @click="seek(r.start)">
+    <strong>{{time(r.start)}} – {{time(rows[i+1]?.start??duration)}}</strong> {{r.text}}
+  </button>
+</div>
 </template>
-
 <style scoped>
-.player-wrap {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 16px;
-  background: #0b0d10;
-}
-
-.player {
-  width: 100%;
-  max-height: calc(100% - 32px);
-  border-radius: var(--app-r);
-  background: #000;
-  outline: none;
-}
-
-.hint {
-  margin: 12px 0 0;
-  text-align: center;
-  font-size: 12px;
-  color: #8a929c;
-}
+video{width:100%;max-height:42vh;background:#111}
+.transcript{overflow:auto}
+button:not(.el-button){display:block;width:100%;padding:12px;border:0;background:transparent;color:inherit;text-align:left;line-height:1.7;cursor:pointer}
+button.active,button:hover{background:var(--el-color-primary-light-9);color:var(--el-color-primary)}
 </style>

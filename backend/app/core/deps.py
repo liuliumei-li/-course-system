@@ -105,6 +105,8 @@ def assert_course_access(course: Course, user: User, db: Session) -> None:
         assert_course_owner(course, user)
         return
 
+    if not course.is_published:
+        raise HTTPException(status_code=403, detail="该课程已取消发布")
     member = (
         db.query(CourseMember)
         .filter(CourseMember.user_id == user.id, CourseMember.course_id == course.id)

@@ -8,7 +8,6 @@
 """
 
 from collections import Counter
-from datetime import datetime
 from typing import Any
 
 import jieba
@@ -18,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import assert_course_owner, require_teacher
+from app.core.clock import school_day, SchoolTime
 from app.db.models import Conversation, Course, CourseMember, Message, User
 from app.db.session import get_db
 from app.schemas.auth import UserOut
@@ -50,8 +50,8 @@ class QuestionItem(BaseModel):
     conversation_id: int
     student: str
     question: str
-    asked_at: datetime
-    refused: bool
+    asked_at: SchoolTime
+    refused: bool | None
 
 
 class DailyItem(BaseModel):
@@ -106,19 +106,13 @@ def course_analytics(
         raise HTTPException(status_code=404, detail=f"课程 {course_id} 不存在")
     assert_course_owner(course, user)
 
-    # 该课程下的会话 id → 学生 id
-    # 排除老师自己发起的会话：老师调试时问的问题不是"学情"，
-    # 混进来会把高频词和拒答率都带偏
-    conversations = db.scalars(
-        select(Conversation).where(Conversation.course_id == course_id)
-    ).all()
-    conversations = [c for c in conversations if c.user_id != course.owner_id]
+    students = select(CourseMember.user_id).where(CourseMember.course_id == course_id)
+    conversations = db.scalars(select(Conversation).where(
+        Conversation.course_id == course_id, Conversation.user_id.in_(students)
+    )).all()
     conv_ids = [c.id for c in conversations]
     conv_student = {c.id: c.user_id for c in conversations}
-
-    student_count = (
-        db.query(CourseMember).filter(CourseMember.course_id == course_id).count()
-    )
+    student_count = db.query(CourseMember).filter(CourseMember.course_id == course_id).count()
 
     if not conv_ids:
         return AnalyticsOut(
@@ -140,21 +134,17 @@ def course_analytics(
 
     # 逐条遍历，把"学生提问"和"紧随其后的助手回答"配成对
     questions: list[Message] = []
-    refused_by_msg: dict[int, bool] = {}
-    for index, msg in enumerate(messages):
-        if msg.role != "user":
-            continue
-        questions.append(msg)
-        # 同会话里的下一条 assistant 就是这条问题的回答
-        reply = None
-        for nxt in messages[index + 1 :]:
-            if nxt.conversation_id != msg.conversation_id:
-                continue
-            if nxt.role == "assistant":
-                reply = nxt
-                break
-        # 拒答时 sources 为 None（正常回答一定带引用快照）
-        refused_by_msg[msg.id] = bool(reply is not None and reply.sources is None)
+    refused_by_msg: dict[int, bool | None] = {}
+    pending: dict[int, int] = {}
+    for msg in messages:
+        if msg.role == "user":
+            questions.append(msg)
+            refused_by_msg[msg.id] = None
+            pending[msg.conversation_id] = msg.id
+        elif msg.role == "assistant":
+            question_id = pending.pop(msg.conversation_id, None)
+            if question_id is not None:
+                refused_by_msg[question_id] = msg.sources is None
 
     refused_count = sum(1 for v in refused_by_msg.values() if v)
 
@@ -178,7 +168,7 @@ def course_analytics(
     ]
 
     daily_counter: Counter[str] = Counter(
-        m.created_at.strftime("%Y-%m-%d") for m in questions
+        school_day(m.created_at) for m in questions
     )
     daily = [
         DailyItem(date=d, count=n) for d, n in sorted(daily_counter.items())

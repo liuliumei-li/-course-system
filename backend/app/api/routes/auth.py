@@ -1,5 +1,8 @@
 """认证接口：注册、登录、当前用户。"""
 
+from secrets import compare_digest
+
+from app.core.config import get_settings
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,6 +34,12 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
 
     注册即登录：用户体验上少一步，实现上也少一个失败点。
     """
+    if payload.role == "teacher":
+        code = get_settings().teacher_invite_code.strip()
+        if not code:
+            raise HTTPException(403, "暂未开放教师注册，请联系管理员。")
+        if not compare_digest(payload.invite_code.strip().encode(), code.encode()):
+            raise HTTPException(403, "教师邀请码无效。")
     exists = db.scalar(select(User).where(User.username == payload.username))
     if exists is not None:
         raise HTTPException(status_code=409, detail=f"用户名 {payload.username} 已被占用")

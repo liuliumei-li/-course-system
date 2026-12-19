@@ -14,7 +14,7 @@ from app.core.deps import (
     require_teacher,
 )
 from app.core.paths import resolve_storage_path
-from app.db.models import Document, User
+from app.db.models import Chunk, Document, User
 from app.db.session import get_db
 from app.schemas.document import DocumentOut
 from app.services import bm25_index, vector_store
@@ -132,6 +132,17 @@ def delete_document(
     bm25_index.invalidate(course_id)
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{document_id}/segments")
+def video_segments(document: Document = Depends(get_document), db: Session = Depends(get_db)):
+    if document.media_type != "video":
+        raise HTTPException(400, "请选择视频课件")
+    from app.services.rag.prompt import strip_location_prefix
+    rows = db.query(Chunk).filter_by(document_id=document.id, course_id=document.course_id,
+                                     location_type="time").order_by(Chunk.location_value, Chunk.chunk_index)
+    return [{"chunk_id": f"{document.id}:{c.chunk_index}", "start": c.location_value,
+             "text": strip_location_prefix(c.content)} for c in rows]
 
 
 @router.get("/{document_id}/file", summary="读取原始文件（供 iframe / video 内联预览）")

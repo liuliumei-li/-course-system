@@ -1,0 +1,837 @@
+[
+  {
+    "id": 34,
+    "course_id": 1,
+    "question": "需求工程希望团队和涉众达成什么共识？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-需求工程",
+        "page": 1
+      }
+    ],
+    "media": "pptx"
+  },
+  {
+    "id": 35,
+    "course_id": 1,
+    "question": "哪种需求获取手段需要和涉众一对一交流？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-需求工程",
+        "page": 2
+      }
+    ],
+    "media": "pptx"
+  },
+  {
+    "id": 36,
+    "course_id": 1,
+    "question": "结构化整理原始需求属于哪个环节？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-需求工程",
+        "page": 3
+      }
+    ],
+    "media": "pptx"
+  },
+  {
+    "id": 37,
+    "course_id": 1,
+    "question": "SRS 中是否需要列出系统接口？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-需求工程",
+        "page": 4
+      }
+    ],
+    "media": "pptx"
+  },
+  {
+    "id": 38,
+    "course_id": 1,
+    "question": "需求验证的评审由谁参与？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-需求工程",
+        "page": 5
+      }
+    ],
+    "media": "pptx"
+  },
+  {
+    "id": 39,
+    "course_id": 1,
+    "question": "需求工程只在项目初期进行吗？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-需求工程",
+        "page": 6
+      }
+    ],
+    "media": "pptx"
+  },
+  {
+    "id": 40,
+    "course_id": 1,
+    "question": "视频开头如何介绍用例图的作用？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 0
+      }
+    ],
+    "media": "video"
+  },
+  {
+    "id": 41,
+    "course_id": 1,
+    "question": "银行向应用提供什么交易数据？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 45
+      }
+    ],
+    "media": "video"
+  },
+  {
+    "id": 42,
+    "course_id": 1,
+    "question": "银行应用内部的动作是如何归类的？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 98
+      }
+    ],
+    "media": "video"
+  },
+  {
+    "id": 43,
+    "course_id": 1,
+    "question": "次要参与者最少需要跟几个用例交互？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 147
+      }
+    ],
+    "media": "video"
+  },
+  {
+    "id": 44,
+    "course_id": 1,
+    "question": "客户转账或付款时银行应用要检查什么？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 197
+      }
+    ],
+    "media": "video"
+  },
+  {
+    "id": 45,
+    "course_id": 1,
+    "question": "登录和验证密码哪个是被包含的用例？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 247
+      }
+    ],
+    "media": "video"
+  },
+  {
+    "id": 46,
+    "course_id": 1,
+    "question": "画扩展关系用的是实线还是虚线？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 297
+      }
+    ],
+    "media": "video"
+  },
+  {
+    "id": 47,
+    "course_id": 1,
+    "question": "从子用例开始的箭头应当指向哪里？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 342
+      }
+    ],
+    "media": "video"
+  },
+  {
+    "id": 48,
+    "course_id": 1,
+    "question": "大学选课系统开发项目的初级问题有哪些选项？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 3
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 49,
+    "course_id": 1,
+    "question": "从用户实际需要到客户表达经历了怎样的传导？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 6
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 50,
+    "course_id": 1,
+    "question": "城市救护车调度系统是第几个需求案例？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 9
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 51,
+    "course_id": 1,
+    "question": "功能性需求在类型表中有什么示例？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 15
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 52,
+    "course_id": 1,
+    "question": "需求完整且无遗漏是指什么？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 18
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 53,
+    "course_id": 1,
+    "question": "用户需求表达的是谁的期望？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 21
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 54,
+    "course_id": 1,
+    "question": "电水壶控制系统案例给出了什么水温条件？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 27
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 55,
+    "course_id": 1,
+    "question": "不同涉众为什么会产生需求冲突？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 30
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 56,
+    "course_id": 1,
+    "question": "哪些人可以扮演与目标系统交互的角色？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 36
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 57,
+    "course_id": 1,
+    "question": "图书馆管理子系统的候选用例是如何判断的？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 39
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 58,
+    "course_id": 1,
+    "question": "数据流建模里的外部实体如何定义？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 45
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 59,
+    "course_id": 1,
+    "question": "IEEE 推荐的需求文档前言应该交代什么？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 54
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 60,
+    "course_id": 1,
+    "question": "1940年代至1960年代软硬件如何发展？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 3
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 61,
+    "course_id": 1,
+    "question": "2000年代至2020年代的软件发展有哪些特征？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 6
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 62,
+    "course_id": 1,
+    "question": "软件正在吞噬世界这句话出自谁？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 9
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 63,
+    "course_id": 1,
+    "question": "什么危机直接催生了软件工程？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 15
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 64,
+    "course_id": 1,
+    "question": "Brooks 用逃亡的野兽比喻什么？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 18
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 65,
+    "course_id": 1,
+    "question": "质量成本时间之外软件工程还关注什么？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 21
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 66,
+    "course_id": 1,
+    "question": "演化观从哪两个方面考察软件工程？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 33
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 67,
+    "course_id": 1,
+    "question": "ACM 和 IEEE 对软件工程职业道德有何要求？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 39
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 68,
+    "course_id": 1,
+    "question": "ISO/IEC 12207 对应什么生命周期标准？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 9
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 69,
+    "course_id": 1,
+    "question": "瀑布模型的开发过程如何线性组织？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 12
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 70,
+    "course_id": 1,
+    "question": "演化模型怎样处理一直变化的需求？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 15
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 71,
+    "course_id": 1,
+    "question": "CMMI 成熟度等级对应哪些过程域？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 21
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 72,
+    "course_id": 1,
+    "question": "Scrum 的价值观有哪些？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 30
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 73,
+    "course_id": 1,
+    "question": "看板方法和精益有什么联系？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 33
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 74,
+    "course_id": 1,
+    "question": "持续部署的英文是什么？",
+    "type": "location",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 39
+      }
+    ],
+    "media": "pdf"
+  },
+  {
+    "id": 75,
+    "course_id": 1,
+    "question": "这种方法怎么与涉众沟通？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第4章-需求工程",
+        "page": 2
+      }
+    ],
+    "media": "pptx",
+    "history": [
+      {
+        "role": "user",
+        "content": "需求获取的访谈法是什么"
+      }
+    ]
+  },
+  {
+    "id": 76,
+    "course_id": 1,
+    "question": "其中接口部分有要求吗？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第4章-需求工程",
+        "page": 4
+      }
+    ],
+    "media": "pptx",
+    "history": [
+      {
+        "role": "user",
+        "content": "需求规格说明书SRS包含什么"
+      }
+    ]
+  },
+  {
+    "id": 77,
+    "course_id": 1,
+    "question": "其中哪个是基本用例？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 247
+      }
+    ],
+    "media": "video",
+    "history": [
+      {
+        "role": "user",
+        "content": "登录与验证密码是什么关系"
+      }
+    ]
+  },
+  {
+    "id": 78,
+    "course_id": 1,
+    "question": "它的连线是虚线吗？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 297
+      }
+    ],
+    "media": "video",
+    "history": [
+      {
+        "role": "user",
+        "content": "用例图如何画扩展关系"
+      }
+    ]
+  },
+  {
+    "id": 79,
+    "course_id": 1,
+    "question": "它至少要跟几个用例交互？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第4章-UML用例图",
+        "page": 147
+      }
+    ],
+    "media": "video",
+    "history": [
+      {
+        "role": "user",
+        "content": "用例图的次要参与者是什么"
+      }
+    ]
+  },
+  {
+    "id": 80,
+    "course_id": 1,
+    "question": "这个和涉众有什么联系？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 30
+      }
+    ],
+    "media": "pdf",
+    "history": [
+      {
+        "role": "user",
+        "content": "需求冲突是怎么产生的"
+      }
+    ]
+  },
+  {
+    "id": 81,
+    "course_id": 1,
+    "question": "其中前言要写哪些内容？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第3章-软件需求",
+        "page": 54
+      }
+    ],
+    "media": "pdf",
+    "history": [
+      {
+        "role": "user",
+        "content": "IEEE的需求文档结构是什么"
+      }
+    ]
+  },
+  {
+    "id": 82,
+    "course_id": 1,
+    "question": "其中是否包括创新？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第1章-软件工程_AI时代导论补充版_v5",
+        "page": 21
+      }
+    ],
+    "media": "pdf",
+    "history": [
+      {
+        "role": "user",
+        "content": "软件工程的基本关注点有哪些"
+      }
+    ]
+  },
+  {
+    "id": 83,
+    "course_id": 1,
+    "question": "其中承诺指的是什么词？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 30
+      }
+    ],
+    "media": "pdf",
+    "history": [
+      {
+        "role": "user",
+        "content": "Scrum的价值观有哪些"
+      }
+    ]
+  },
+  {
+    "id": 84,
+    "course_id": 1,
+    "question": "它怎么应对需求不断演变？",
+    "type": "followup",
+    "answer_pages": [
+      {
+        "doc": "第2章-软件过程",
+        "page": 15
+      }
+    ],
+    "media": "pdf",
+    "history": [
+      {
+        "role": "user",
+        "content": "演化模型的核心思想是什么"
+      }
+    ]
+  },
+  {
+    "id": 85,
+    "course_id": 1,
+    "question": "土星环的主要成分是什么",
+    "type": "refuse",
+    "answer_pages": []
+  },
+  {
+    "id": 86,
+    "course_id": 1,
+    "question": "黄山海拔多少米",
+    "type": "refuse",
+    "answer_pages": []
+  },
+  {
+    "id": 87,
+    "course_id": 1,
+    "question": "如何制作提拉米苏",
+    "type": "refuse",
+    "answer_pages": []
+  },
+  {
+    "id": 88,
+    "course_id": 1,
+    "question": "莫扎特出生于哪一年",
+    "type": "refuse",
+    "answer_pages": []
+  },
+  {
+    "id": 89,
+    "course_id": 1,
+    "question": "牡丹适合什么土壤",
+    "type": "refuse",
+    "answer_pages": []
+  },
+  {
+    "id": 90,
+    "course_id": 1,
+    "question": "长江源头在哪里",
+    "type": "refuse",
+    "answer_pages": []
+  },
+  {
+    "id": 91,
+    "course_id": 1,
+    "question": "电水壶案例中生产厂家的工商注册号是什么",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 92,
+    "course_id": 1,
+    "question": "用例图视频中银行的实际开户地址是什么",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 93,
+    "course_id": 1,
+    "question": "讲授瀑布模型的老师工号是多少",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 94,
+    "course_id": 1,
+    "question": "Scrum小组本学期每人的考试分数是多少",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 95,
+    "course_id": 1,
+    "question": "需求访谈案例受访人的身份证号是什么",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 96,
+    "course_id": 1,
+    "question": "图书馆子系统服务器的采购合同编号是多少",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 97,
+    "course_id": 1,
+    "question": "课程用例图视频录制相机的序列号是什么",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 98,
+    "course_id": 1,
+    "question": "开发大学选课系统的项目经理手机号是多少",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 99,
+    "course_id": 1,
+    "question": "课件里电水壶的出厂条形码是什么",
+    "type": "insufficient",
+    "answer_pages": []
+  },
+  {
+    "id": 100,
+    "course_id": 1,
+    "question": "演化模型课件作者的宿舍房间号是多少",
+    "type": "insufficient",
+    "answer_pages": []
+  }
+]
