@@ -5,7 +5,7 @@ import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {getToken} from '@/composables/auth'
 GlobalWorkerOptions.workerSrc=worker
 const props=defineProps<{doc:number;position:number;text?:string;origin:number;resume?:boolean}>()
-const emit=defineEmits<{page:[value:number];ready:[];failed:[];ask:[text:string]}>()
+const emit=defineEmits<{page:[value:number];ready:[];failed:[reason:string];ask:[text:string]}>()
 const page=ref(Math.max(1,props.position)), pages=ref(0),zoom=ref(1)
 const host=ref<HTMLDivElement>(), busy=ref(true)
 const selected=ref('')
@@ -21,8 +21,10 @@ function jump(e:Event){
   field.value=String(page.value)
 }
 let width=0
+let resizing:number
 const resize=new ResizeObserver(()=>{
-  if(host.value && width!==host.value.clientWidth)void render()
+  clearTimeout(resizing)
+  if(host.value && width!==host.value.clientWidth)resizing=window.setTimeout(render,120)
 })
 const groups=ref<HTMLElement[][]>([]), current=ref(0)
 const job=getDocument({url:'/api/documents/'+props.doc+'/file',httpHeaders:{Authorization:'Bearer '+getToken()},cMapUrl:'/pdf/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdf/standard_fonts/',wasmUrl:'/pdf/wasm/'})
@@ -65,7 +67,7 @@ async function render(){
     const viewport=p.getViewport({scale:Math.min(2,(host.value.clientWidth-16)/p.getViewport({scale:1}).width)*zoom.value})
     const box=document.createElement('div'),canvas=document.createElement('canvas'),layer=document.createElement('div')
     box.className='paper';layer.className='textLayer'
-    const density=Math.min(2,window.devicePixelRatio||1)
+    const density=Math.min(2,window.devicePixelRatio||1,Math.sqrt(16000000/(viewport.width*viewport.height)))
     canvas.width=viewport.width*density; canvas.height=viewport.height*density
     box.style.width=viewport.width+'px'; box.style.height=viewport.height+'px'
     box.style.setProperty('--total-scale-factor',String(viewport.scale))
@@ -78,7 +80,7 @@ async function render(){
     const tl=new TextLayer({textContentSource:p.streamTextContent(),container:layer,viewport})
     try{await tl.render()}catch{return}
     if(seq===sequence&&page.value===props.origin)locate(tl.textDivs)
-  }catch{if(seq===sequence)emit('failed')}
+  }catch{if(seq===sequence)emit('failed','第 '+page.value+' 页渲染失败。')}
   finally{if(seq===sequence)busy.value=false}
 }
 watch([page,zoom],()=>{void render()})
@@ -88,14 +90,15 @@ onMounted(async()=>{
   try{pdf=await job.promise;pages.value=pdf.numPages
     if(page.value>pages.value){
       if(props.resume)page.value=1
-      else emit('failed')
+      else emit('failed','引用页码超出当前课件范围。')
       return
     }
     await render()
-  }catch{if(host.value)emit('failed')}
+  }catch{if(host.value)emit('failed','阅读器无法打开此 PDF。')}
 })
 onBeforeUnmount(()=>{
   sequence++
+  clearTimeout(resizing)
   document.removeEventListener('selectionchange',selectionChanged)
   resize.disconnect()
   void job.destroy()

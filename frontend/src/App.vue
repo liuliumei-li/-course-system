@@ -7,6 +7,8 @@ import { House, Collection, Search, FolderOpened, ChatDotRound, EditPen, Noteboo
 import { currentUser, displayName, isLoggedIn, isTeacher, loadMe, logout } from '@/composables/auth'
 import { isDark, toggleTheme } from '@/composables/theme'
 import { courses, chooseCourse, refreshCourses } from '@/composables/workspace'
+import NotificationBell from '@/components/NotificationBell.vue'
+import {countFor,unread} from '@/composables/notices'
 
 const route = useRoute()
 const router = useRouter()
@@ -80,6 +82,7 @@ async function leave() {
             <div v-if="i===2" class="course-heading">{{ course?.name }}</div>
             <router-link :to="item.path" :class="{ current: active===item.path }" @click="menu=false">
               <el-icon><component :is="item.icon"/></el-icon>{{ item.title }}
+              <span class="dot" v-if="item.path==='/courses'&&unread.length || item.path.endsWith('/assignments')&&course&&countFor(course.id)" aria-label="有未读作业消息"/>
             </router-link>
           </template>
         </nav>
@@ -91,6 +94,7 @@ async function leave() {
           <el-option v-for="c in courses" :key="c.id" :label="c.name" :value="c.id"/>
         </el-select>
         <b :class="{ scoped: course }">{{ heading }}</b>
+        <NotificationBell/>
         <button class="icon theme" :aria-label="isDark?'浅色模式':'深色模式'" @click="toggleTheme">
           <el-icon><Sunny v-if="isDark"/><Moon v-else/></el-icon>
         </button>
@@ -98,7 +102,7 @@ async function leave() {
         <span class="user">{{ displayName }}<small>{{ isTeacher?'教师':'学生' }}</small></span>
       </header>
     </template>
-    <router-view :key="route.path"/>
+    <router-view :key="route.name==='assignments'?route.fullPath:route.path"/>
   </div>
 </template>
 
@@ -122,7 +126,9 @@ nav .current::after { content:''; width:5px; height:5px; margin-left:auto; backg
 .top { display:flex; align-items:center; padding:0 3%; gap:14px; height:var(--app-header-h); background:var(--app-surface); border-bottom:1px solid var(--app-border); position:sticky; top:0; z-index:100 }
 .top b { font-size:17px; white-space:nowrap }
 .top .el-select { width:175px; min-width:0 }
-.theme { margin-left:auto }
+.top :deep(.bell){margin-left:auto}
+.dot{width:8px;height:8px;background:var(--el-color-danger);border-radius:50%;margin-left:auto;flex:none}
+nav .current:has(.dot)::after{display:none}
 .icon { justify-content:center; height:44px; width:44px; border-radius:12px; flex-shrink:0 }
 .el-icon { font-size:20px }
 .symbol .el-icon { font-size:25px }

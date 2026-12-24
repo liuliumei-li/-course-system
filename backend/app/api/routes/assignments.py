@@ -2,7 +2,8 @@
 from datetime import timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, Form, Response
+from app.db.models import AssignmentFile
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
@@ -44,7 +45,7 @@ def brief(a):
     state = "草稿" if not a.published else "已截止" if a.deadline <= utc_now() else "进行中"
     return dict(id=a.id, title=a.title, deadline=school_time(a.deadline), state=state,
                 total=sum(q["max"] for q in a.questions), count=len(a.questions),
-                demo=a.demo, revision=a.revision)
+                demo=a.demo, revision=a.revision, attachment=a.questions[0].get("attachment") if a.questions else None)
 
 
 @router.get("")
@@ -150,6 +151,8 @@ def create(course_id: int, data: Draft, db: Database, teacher: Teacher):
 
 @router.put("/{aid:int}")
 def edit(a: Paper, data: Draft, db: Database, teacher: Teacher):
+    if a.questions[0].get("attachment"):
+        raise HTTPException(409, "文件作业请使用文件编辑入口")
     return write_draft(a, data, db)
 
 
@@ -200,6 +203,11 @@ def respond(a: Paper, db: Database, user: Student, data: ResponseData, submit: b
     if (sheet.revision if sheet else 0) != data.version:
         raise HTTPException(409, "其他页面已保存，请刷新后继续")
     answers = [s.strip() for s in data.answers]
+    file_mode = bool(a.questions[0].get("attachment"))
+    if file_mode:
+        if not submit or not sheet or not db.get(AssignmentFile, (a.id,user.id)):
+            raise HTTPException(422, "请先上传答卷文件")
+        answers = sheet.answers
     if len(answers) != len(a.questions):
         raise HTTPException(422, "答题数量不匹配")
     for q, value in zip(a.questions, answers):
@@ -215,7 +223,7 @@ def respond(a: Paper, db: Database, user: Student, data: ResponseData, submit: b
         sheet.submitted = utc_now()
         sheet.marks = preliminary(a.questions, answers)
     commit(db)
-    if submit and not graded(sheet):
+    if submit and not graded(sheet) and not file_mode:
         try:
             auto_grade(a, sheet, db)
         except HTTPException:
@@ -238,6 +246,8 @@ def preliminary(questions, answers):
 
 
 def auto_grade(a, sheet, db):
+    if a.questions[0].get("attachment"):
+        raise HTTPException(409, "文件答卷由教师评分")
     pending = [i for i, m in enumerate(sheet.marks) if m["points"] is None]
     if not pending:
         raise HTTPException(409, "无需重复批改")
@@ -428,3 +438,199 @@ def clear_demo(course_id: int, teacher: Teacher, db: Database):
     db.query(Assignment).filter(Assignment.id.in_(ids),Assignment.demo.is_(True)).delete(synchronize_session=False)
     commit(db)
     return {"removed":len(ids)}
+
+
+def checked_file(upload):
+    from pathlib import Path
+    from io import BytesIO
+    from zipfile import ZipFile, BadZipFile
+    import re
+
+    limit = 20 * 1024 * 1024
+    name = (upload.filename or "").strip()
+    if not name or len(name)>180 or re.search(r'[\\/:*?"<>|\x00-\x1f]',name):
+        raise HTTPException(422, "请使用不含特殊字符且不超过 180 字的文件名")
+    raw = upload.file.read(limit+1)
+    if not raw or len(raw)>limit:
+        raise HTTPException(413, "文件不能为空，且不能超过 20 MB")
+    ext = Path(name).suffix.lower()
+    signatures = {".pdf":b"%PDF-", ".jpg":b"\xff\xd8\xff", ".jpeg":b"\xff\xd8\xff",
+                  ".png":b"\x89PNG\r\n\x1a\n"}
+    office = {".docx":"word/document.xml",".pptx":"ppt/presentation.xml",".xlsx":"xl/workbook.xml"}
+    valid = ext in signatures and raw.startswith(signatures[ext])
+    if ext in office or ext==".zip":
+        try:
+            with ZipFile(BytesIO(raw)) as archive:
+                valid = bool(archive.namelist()) if ext==".zip" else office[ext] in archive.namelist()
+        except (BadZipFile, ValueError):
+            valid = False
+    if ext==".txt":
+        valid = b"\0" not in raw
+    if not valid:
+        raise HTTPException(422,"文件格式不支持或内容与扩展名不符")
+    return name,raw
+
+
+@router.post("/file-draft")
+def save_file_draft(course_id: int, teacher: Teacher, db: Database, title: str = Form(max_length=100),
+                    deadline: AwareDatetime = Form(), instructions: str = Form(max_length=1500),
+                    points: int = Form(ge=1,le=1000), aid: int = Form(0), revision: int = Form(0),
+                    upload: UploadFile | None = None):
+    if not title.strip() or not instructions.strip():
+        raise HTTPException(422,"请填写标题和作业要求")
+    a = lookup(course_id,aid,db,teacher) if aid else Assignment(course_id=course_id)
+    if aid and (a.demo or a.published or a.revision!=revision or not a.questions[0].get("attachment")):
+        raise HTTPException(409,"仅可修改最新的文件作业草稿")
+    old = db.get(AssignmentFile,(aid,0)) if aid else None
+    if upload:
+        filename,content = checked_file(upload)
+    elif old:
+        filename = old.filename
+    else:
+        raise HTTPException(422,"请上传作业文件")
+    a.title=title.strip()
+    a.deadline=deadline.astimezone(timezone.utc).replace(tzinfo=None)
+    a.questions=[dict(kind="short",stem=instructions.strip(),options=[],topic="文件作业",max=points,
+                      answer="",explanation="",source=None,attachment=filename)]
+    if aid:
+        a.revision+=1
+    db.add(a)
+    try:
+        db.flush()
+    except StaleDataError:
+        db.rollback()
+        raise HTTPException(409,"草稿已变更，请刷新")
+    if upload:
+        record=old or AssignmentFile(assignment_id=a.id,owner=0)
+        record.filename,record.content=filename,content
+        db.add(record)
+    commit(db)
+    return brief(a)
+
+
+@router.post("/{aid:int}/files/answer")
+def upload_answer(a: Paper, user: Student, db: Database, upload: UploadFile, version: int = Form(ge=0)):
+    if not a.questions[0].get("attachment") or a.deadline<=utc_now():
+        raise HTTPException(409,"当前作业不接受文件上传")
+    sheet=db.get(AnswerSheet,(a.id,user.id))
+    if (sheet and sheet.submitted) or (sheet.revision if sheet else 0)!=version:
+        raise HTTPException(409,"答卷已提交或已更新，请刷新")
+    name,content=checked_file(upload)
+    if sheet:
+        sheet.revision+=1
+    else:
+        sheet=AnswerSheet(assignment_id=a.id,student_id=user.id)
+        db.add(sheet)
+    sheet.answers=[name]
+    record=db.get(AssignmentFile,(a.id,user.id)) or AssignmentFile(assignment_id=a.id,owner=user.id)
+    record.filename,record.content=name,content
+    db.add(record)
+    commit(db)
+    return dict(filename=name,version=sheet.revision)
+
+
+@router.get("/{aid:int}/files/{owner:int}")
+def download(a: Paper, owner: int, user: Actor, db: Database):
+    from urllib.parse import quote
+    if owner:
+        if user.role=="student" and user.id!=owner:
+            raise HTTPException(403,"只能下载自己的答卷")
+        sheet=db.get(AnswerSheet,(a.id,owner))
+        if not sheet or (user.role=="teacher" and not sheet.submitted):
+            raise HTTPException(404,"暂无已提交的答卷")
+    file=db.get(AssignmentFile,(a.id,owner))
+    if not file:
+        raise HTTPException(404,"文件不存在")
+    return Response(file.content,media_type="application/octet-stream",headers={
+        "Content-Disposition":"attachment; filename*=UTF-8''"+quote(file.filename,safe=""),
+        "X-Content-Type-Options":"nosniff","Cache-Control":"private, no-store"})
+
+
+inbox = APIRouter()
+
+
+@inbox.get("")
+def notices(db: Database, user: Actor):
+    """每份正式作业只保留当前有效的提醒，未读标记按事件版本隔离。"""
+    from datetime import timedelta
+    from sqlalchemy.orm import load_only
+    from app.db.models import AssignmentReceipt
+
+    teacher = user.role == "teacher"
+    now = utc_now()
+    query = db.query(Assignment, Course.name).join(Course, Course.id == Assignment.course_id).filter(
+        Assignment.demo.is_(False), Assignment.published.is_not(None))
+    if teacher:
+        query = query.filter(Course.owner_id == user.id)
+    else:
+        query = query.join(CourseMember, CourseMember.course_id == Course.id).filter(
+            CourseMember.user_id == user.id, Course.is_published.is_(True))
+    papers = [(a,name) for a,name in query.options(load_only(
+        Assignment.id, Assignment.title, Assignment.course_id, Assignment.roster,
+        Assignment.published, Assignment.deadline, Assignment.reminder
+    )) if teacher or any(p["id"]==user.id for p in a.roster)]
+    if not papers:
+        return []
+    sheets = db.query(AnswerSheet).options(load_only(
+        AnswerSheet.assignment_id, AnswerSheet.student_id, AnswerSheet.submitted,
+        AnswerSheet.revision, AnswerSheet.marks
+    )).filter(AnswerSheet.assignment_id.in_([a.id for a,_ in papers]), AnswerSheet.submitted.is_not(None))
+    if not teacher:
+        sheets = sheets.filter(AnswerSheet.student_id == user.id)
+    by_assignment = {}
+    for s in sheets:
+        by_assignment.setdefault(s.assignment_id, []).append(s)
+    seen = {(r.assignment_id,r.event) for r in db.query(AssignmentReceipt).filter_by(user_id=user.id)}
+    result = []
+    for a,name in papers:
+        group = by_assignment.get(a.id, [])
+        if teacher:
+            if not group:
+                continue
+            pending = sum(not graded(s) for s in group)
+            stamp = max(s.submitted for s in group)
+            event = f"submit:{stamp.isoformat()}:{len(group)}"
+            label = f"待批改 {pending} 份" if pending else f"已交 {len(group)} 份"
+        elif group:
+            s = group[0]
+            if now < a.deadline or not graded(s):
+                continue
+            stamp = a.deadline
+            event = f"grade:{s.revision}"
+            label = "成绩已公布"
+        elif now >= a.deadline:
+            continue
+        else:
+            due = a.deadline - timedelta(hours=24)
+            stamp = max(a.published, a.reminder or a.published)
+            if a.reminder and (now < due or a.reminder >= due):
+                label = "教师催交"
+            elif now >= due > a.published:
+                stamp = due
+                label = "即将截止"
+            else:
+                label = "新作业"
+            event = label + ":" + stamp.isoformat()
+        result.append(dict(id=a.id, course_id=a.course_id, course=name, title=a.title,
+                           event=event, label=label, unread=(a.id,event) not in seen,
+                           deadline=school_time(a.deadline), stamp=school_time(stamp)))
+    return sorted(result, key=lambda n:(n["unread"],n["stamp"],n["id"]), reverse=True)
+
+
+class Receipt(BaseModel):
+    id: int
+    event: str = Field(max_length=120)
+
+
+@inbox.post("/read")
+def acknowledge(items: list[Receipt], db: Database, user: Actor):
+    from app.db.models import AssignmentReceipt
+    wanted = {(item.id,item.event) for item in items}
+    for n in notices(db,user):
+        if n["unread"] and (n["id"],n["event"]) in wanted:
+            db.add(AssignmentReceipt(user_id=user.id, assignment_id=n["id"], event=n["event"]))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+    return notices(db,user)

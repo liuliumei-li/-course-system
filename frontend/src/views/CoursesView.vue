@@ -9,6 +9,7 @@
  */
 import { onMounted, reactive, ref } from 'vue'
 import StudyArt from '@/components/StudyArt.vue'
+import {countFor} from '@/composables/notices'
 import { useRouter } from 'vue-router'        // ← 新增：编程式跳转
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -225,7 +226,7 @@ onMounted(load)
       <article v-for="row in courses" :key="row.id" class="course-card">
         <router-link :to="'/courses/' + row.id" class="cover">
           <StudyArt/>
-          <div><small>{{row.code}}</small><h3>{{row.name}}</h3></div>
+          <div><small>{{row.code}}</small><h3>{{row.name}} <el-badge v-if="countFor(row.id)" is-dot aria-label="有未读作业消息"/></h3></div>
         </router-link>
         <div class="body">
           <p v-if="row.description">{{row.description}}</p>

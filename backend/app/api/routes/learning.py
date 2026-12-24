@@ -27,7 +27,7 @@ def dataset(course_id: int, uid: Owner, db: Database, sample: int = Query(0, ge=
             Assignment.course_id == course_id, Assignment.demo.is_(False), Assignment.deadline <= utc_now(),
             AnswerSheet.student_id == uid, AnswerSheet.submitted.is_not(None))
         for a,s in papers:
-            if not s.marks or any(m["points"] is None for m in s.marks):
+            if a.questions[0].get("attachment") or not s.marks or any(m["points"] is None for m in s.marks):
                 continue
             for q,m,v in zip(a.questions,s.marks,s.answers):
                 if m["points"] >= q["max"]:

@@ -17,6 +17,7 @@ from app.api.routes import (
 )
 
 api_router = APIRouter()
+api_router.include_router(assignments.inbox, prefix="/notifications", tags=["notifications"])
 api_router.include_router(assignments.router, prefix="/courses/{course_id}/assignments", tags=["assignments"])
 api_router.include_router(learning.router, prefix="/courses/{course_id}/learning", tags=["learning"])
 api_router.include_router(practice.router, prefix="/courses/{course_id}/practice", tags=["practice"])

@@ -27,6 +27,7 @@ class AssignmentTests(unittest.TestCase):
                                 CourseMember(course_id=1, user_id=2), CourseMember(course_id=1, user_id=3)])
         db.commit()
         app = FastAPI()
+        app.include_router(api.inbox, prefix="/alerts")
         app.include_router(api.router, prefix="/{course_id}")
         self.actor = 1
         app.dependency_overrides[get_current_user] = lambda: self.users[self.actor-1]
@@ -138,3 +139,98 @@ class AssignmentTests(unittest.TestCase):
         self.actor=1
         self.assertEqual(self.client.delete("/1/demo").json()["removed"],5)
         self.assertEqual(self.db.query(Assignment).count(),1)
+
+    def test_files(self):
+        data=dict(title="报告",instructions="请交报告",points=100,deadline=self.plan["deadline"])
+        url="/1/file-draft"
+        def save(filename,body):
+            return self.client.post(url,data=data,files={"upload":(filename,body)})
+        self.assertEqual(save("a.pdf",b"abc").status_code,422)
+        self.assertEqual(save("x.exe",b"abc").status_code,422)
+        self.assertEqual(save("a.txt",b"").status_code,413)
+        r=save("要求.txt",b"report")
+        self.assertEqual(r.status_code,200,r.text)
+        self.actor=2
+        self.assertEqual(self.client.get("/1/1/files/0").status_code,404)
+        self.actor=1
+        data.update(aid=1,revision=r.json()["revision"])
+        r=save("题目.txt",b"updated")
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(self.client.post("/1/1/publish",params={"revision":r.json()["revision"]}).status_code,200)
+        self.assertEqual(save("x.txt",b"late").status_code,409)
+        self.actor=2
+        self.assertEqual(self.client.get("/1/1/files/0").content,b"updated")
+        def upload(version):
+            return self.client.post("/1/1/files/answer",data={"version":version},
+                                    files={"upload":("学生.txt",str(version).encode())})
+        def submit(version):
+            return self.client.post("/1/1/respond?submit=true",json={"answers":["fake"],"version":version})
+        self.assertEqual(submit(0).status_code,422)
+        self.assertEqual(upload(0).json()["version"],1)
+        self.assertEqual(upload(1).json()["version"],2)
+        self.assertEqual(upload(1).status_code,409)
+        self.actor=1
+        self.assertEqual(self.client.get("/1/1/files/2").status_code,404)
+        self.actor=3
+        self.assertEqual(self.client.get("/1/1/files/2").status_code,403)
+        self.actor=2
+        with patch.object(api.practice,"grade",side_effect=AssertionError):
+            self.assertEqual(submit(2).status_code,200)
+        self.assertEqual(upload(3).status_code,409)
+        self.actor=1
+        self.assertEqual(self.client.get("/1/1/files/2").content,b"1")
+        s=self.client.get("/1/1").json()["people"][0]
+        self.assertEqual(s["status"],"待批改")
+        self.assertEqual(s["answers"],["学生.txt"])
+        self.assertEqual(self.client.post("/1/1/students/2/review",json=dict(version=s["version"],marks=[dict(points=85,feedback="好")])).status_code,200)
+        self.client.post("/1/1/close")
+        self.actor=3
+        self.assertEqual(upload(0).status_code,409)
+        self.actor=2
+        self.assertEqual(self.client.get("/1/1").json()["marks"][0]["points"],85)
+
+    def test_alerts(self):
+        self.publish()
+        def alerts():
+            return self.client.get("/alerts").json()
+        def read(items):
+            return self.client.post("/alerts/read",json=items).json()
+        new = alerts()
+        self.assertEqual(new[0]["label"],"新作业")
+        self.assertFalse(read(new)[0]["unread"])
+        self.assertFalse(alerts()[0]["unread"])
+        self.actor=3
+        self.assertTrue(alerts()[0]["unread"])
+        for self.actor in (4,5,1):
+            self.assertEqual(alerts(),[])
+        self.client.post("/1/1/remind")
+        self.actor=2
+        self.assertEqual(alerts()[0]["label"],"教师催交")
+        self.assertTrue(read(new)[0]["unread"])
+        self.client.post("/1/1/respond?submit=true",json=dict(answers=["正确"],version=0))
+        self.assertEqual(alerts(),[])
+        self.actor=1
+        self.assertFalse(read(alerts())[0]["unread"])
+        self.actor=3
+        self.client.post("/1/1/respond?submit=true",json=dict(answers=["错误"],version=0))
+        self.actor=1
+        self.assertTrue(alerts()[0]["unread"])
+        self.client.post("/1/1/close")
+        self.actor=2
+        self.assertEqual(alerts()[0]["label"],"成绩已公布")
+        self.assertFalse(read(alerts())[0]["unread"])
+        self.actor=1
+        sheet=self.db.get(AnswerSheet,(1,2))
+        self.client.post("/1/1/students/2/review",json=dict(version=sheet.revision,marks=[dict(points=9,feedback="复核")]))
+        self.actor=2
+        self.assertTrue(alerts()[0]["unread"])
+
+    def test_due_alert(self):
+        self.plan["deadline"]=school_time(utc_now()+timedelta(days=2)).isoformat()
+        self.publish()
+        now=utc_now()+timedelta(hours=25)
+        with patch.object(api,"utc_now",return_value=now):
+            self.assertEqual(api.notices(self.db,self.users[1])[0]["label"],"即将截止")
+        self.db.get(Assignment,1).demo=True
+        self.db.commit()
+        self.assertEqual(api.notices(self.db,self.users[1]),[])

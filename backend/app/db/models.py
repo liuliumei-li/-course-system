@@ -288,6 +288,23 @@ class Assignment(Base):
     __mapper_args__ = {"version_id_col": revision}
 
 
+class AssignmentReceipt(Base):
+    """一名用户对一份作业的一次提醒只确认一次。"""
+    __tablename__ = "assignment_receipts"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="CASCADE"), primary_key=True)
+    event: Mapped[str] = mapped_column(String(120), primary_key=True)
+
+
+class AssignmentFile(Base):
+    """每份作业一份题目文件，每名学生一份答卷。与作业同事务保存。"""
+    __tablename__ = "assignment_files"
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="CASCADE"), primary_key=True)
+    owner: Mapped[int] = mapped_column(primary_key=True)  # 0 表示教师的题目
+    filename: Mapped[str] = mapped_column(String(180))
+    content: Mapped[bytes] = mapped_column(deferred=True)
+
+
 class AnswerSheet(Base):
     __tablename__ = "answer_sheets"
     assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="CASCADE"), primary_key=True)

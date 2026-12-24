@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import {computed,ref,onMounted,onBeforeUnmount} from 'vue'
+import {computed,ref,onMounted,onBeforeUnmount,watch} from 'vue'
+import {notices,unread,refreshNotices} from '@/composables/notices'
 import {useRoute} from 'vue-router'
 import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {http} from '@/api/client'
 import {isTeacher} from '@/composables/auth'
+import {currentUser} from '@/composables/auth'
+import {UploadFilled,Download} from '@element-plus/icons-vue'
 import {listDocuments} from '@/api/course'
 import {courses} from '@/composables/workspace'
 import type {DocumentItem} from '@/api/types'
@@ -23,11 +26,64 @@ type Kind='single'|'judge'|'short'
 type Source={document_id:number;filename:string;location_type:string;location_value:number;text:string}
 type Question={stem:string;kind:Kind;options:string[];answer:string;max:number;topic:string;explanation:string;source?:Source}
 type Row={id:number;title:string;state:string;deadline:string;count:number;total:number;revision:number;demo:boolean;done?:boolean;status?:string;saved?:number;reminder?:boolean;average?:number;submitted?:number;enrolled?:number;pending?:number}
-const trend=computed(()=>rows.value.filter(r=>r.average!=null).slice().sort((a,b)=>a.deadline.localeCompare(b.deadline)))
-function point(r:Row,i:number){return [trend.value.length===1?250:12+476*i/(trend.value.length-1),115-100*r.average!/r.total]}
 type Mark={points:number|null;feedback:string}
 type Person={id:number;name:string;submitted:string|null;progress:number;status:string;score:number|null;accuracy:number|null;answers:string[];marks:Mark[];version:number;reviews:{at:string;previous:Mark[]}[]}
-type Paper=Row & {questions:Question[];answers:string[];version:number;people:Person[];marks?:Mark[]}
+type Paper=Row & {questions:Question[];answers:string[];version:number;people:Person[];marks?:Mark[];attachment?:string}
+const fileMode=ref(false)
+const pendingFile=ref<File>()
+const instructions=ref('')
+const points=ref(100)
+const accept='.pdf,.docx,.xlsx,.pptx,.jpg,.jpeg,.png,.txt,.zip'
+const fileHint='PDF、Word、Excel、PPT（新版格式）、JPG、PNG、TXT 或 ZIP，单个文件不超过 20 MB'
+function chooseFile(event:Event){
+  const el=event.target as HTMLInputElement
+  const file=el.files?.[0]
+  el.value=''
+  if(!file)return
+  if(!file.size||file.size>20*1024*1024||!accept.split(',').some(x=>file.name.toLowerCase().endsWith(x))){
+    ElMessage.warning('请上传非空文件。'+fileHint)
+    return
+  }
+  if(isTeacher.value)pendingFile.value=file
+  else void task(async()=>{
+    const a=paper.value!
+    const form=new FormData()
+    form.set('upload',file)
+    form.set('version',String(a.version))
+    const {data}=await http.post(base+'/'+a.id+'/files/answer',form,{timeout:120000})
+    a.answers=[data.filename]
+    a.version=data.version
+    a.status='作答中'
+    note.value='已保存文件，请确认交卷'
+    ElMessage.success('答卷已上传，点击“提交作业”完成交卷')
+  })
+}
+async function downloadFile(owner:number,name:string){
+  try{
+    const {data}=await http.get<Blob>(base+'/'+paper.value!.id+'/files/'+owner,{responseType:'blob',timeout:120000})
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(data)
+    a.download=name
+    a.click()
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+  }catch{ElMessage.error('下载失败，请刷新作业后重试')}
+}
+async function saveFile(publish:boolean){
+  const a=paper.value!
+  if(!a.title.trim()||!instructions.value.trim()||!a.deadline||!points.value||(!pendingFile.value&&!a.attachment))
+    throw Error('请填写作业标题、要求、满分和截止时间，并上传文件')
+  if(publish)await ElMessageBox.confirm('学生需上传一份答卷，由教师评分。发布后题目文件将锁定。','确认发布')
+  const form=new FormData()
+  for(const [key,value] of Object.entries({title:a.title,instructions:instructions.value,points:points.value,deadline:new Date(a.deadline).toISOString(),aid:a.id,revision:a.revision}))
+    form.set(key,String(value))
+  if(pendingFile.value)form.set('upload',pendingFile.value)
+  const {data}=await http.post(base+'/file-draft',form,{timeout:120000})
+  Object.assign(a,data)
+  pendingFile.value=undefined
+  if(publish)await http.post(base+'/'+a.id+'/publish?revision='+a.revision)
+  ElMessage.success(publish?'文件作业已发布':'文件草稿已保存')
+  await back()
+}
 const person=ref<Person>()
 const onlyMissing=ref(false)
 const roster=computed(()=>paper.value?.people?.filter(s=>!onlyMissing.value||!s.submitted)??[])
@@ -60,7 +116,9 @@ function exportGrades(){
   link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
-const course=Number(useRoute().params.id),base='/courses/'+course+'/assignments'
+const route=useRoute()
+const course=Number(route.params.id),base='/courses/'+course+'/assignments'
+const alerts=computed(()=>new Map(unread.value.filter(n=>n.course_id===course).map(n=>[n.id,n.label])))
 const kinds={single:'单选题',judge:'判断题',short:'简答题'}
 const docs=ref<DocumentItem[]>([]),rows=ref<Row[]>([]),paper=ref<Paper>(),source=ref<Source>()
 const demo=ref(false),busy=ref(false),preview=ref(false),filter=ref('')
@@ -118,6 +176,7 @@ function flush(submit=false){
   return queue
 }
 async function beforeLeave(){
+  if(draft.value&&!window.confirm('离开会丢失未保存的草稿修改，确定离开？'))return false
   try{await flush()}catch{return window.confirm('答案未保存，确定离开？')}
 }
 onBeforeRouteLeave(beforeLeave)
@@ -125,8 +184,9 @@ onBeforeRouteUpdate(beforeLeave)
 onBeforeUnmount(()=>{clearTimeout(timer);clearInterval(poll)})
 async function submit(){
   const a=paper.value!
+  if(a.attachment&&!a.answers[0])throw Error('请先上传答卷文件')
   const left=a.answers.filter(x=>!x.trim()).length
-  await ElMessageBox.confirm((left?'还有 '+left+' 题未作答。':'')+'提交后不可修改，确认交卷？','提交作业')
+  await ElMessageBox.confirm((a.attachment?'即将提交《'+a.answers[0]+'》。':left?'还有 '+left+' 题未作答。':'')+'提交后不可修改，确认交卷？','提交作业')
   await flush(true)
   await open(a.id)
   ElMessage.success('已交卷，截止后可查看已批改的结果')
@@ -156,11 +216,20 @@ async function toggleDemo(){
   filter.value=''
   await load()
 }
+watch(()=>notices.value.filter(n=>n.course_id===course).map(n=>n.id+':'+n.event+':'+n.label).join('|'),()=>{
+  if(!paper.value&&!demo.value&&!busy.value)void task(load)
+})
 onMounted(()=>task(async()=>{
-  await load()
+  await Promise.all([load(),refreshNotices()])
+  const aid=Number(route.query.aid)
+  if(aid&&rows.value.some(r=>r.id===aid))await open(aid)
   if(isTeacher.value)docs.value=(await listDocuments(course)).filter(d=>d.status==='indexed')
 }))
 function create(){
+  fileMode.value=false
+  pendingFile.value=undefined
+  instructions.value=''
+  points.value=100
   report.value=undefined
   preview.value=false
   paper.value={id:0,title:'',state:'草稿',revision:0,deadline:new Date(Date.now()+604800000).toISOString(),questions:[],count:0,total:0,demo:false,answers:[],version:0,people:[]}
@@ -170,14 +239,20 @@ function add(kind:Kind){
   paper.value!.questions.push({kind,stem:'',options:kind==='single'?['','','','']:kind==='judge'?['正确','错误']:[],answer:'',explanation:'',topic:'',max:10})
 }
 async function open(id:number){
+  const seen=unread.value.filter(n=>n.course_id===course&&n.id===id)
   syncIssue.value=false
   onlyMissing.value=false
   person.value=undefined
   note.value=''
   preview.value=false
   paper.value=(await http.get(base+'/'+id)).data
+  pendingFile.value=undefined
+  fileMode.value=!!paper.value?.attachment
+  instructions.value=paper.value?.questions[0]?.stem??''
+  points.value=paper.value?.total??100
   report.value=undefined
   if(isTeacher.value&&paper.value?.state!=='草稿')report.value=(await http.get(base+'/'+id+'/report')).data
+  if(!demo.value)await refreshNotices(seen)
 }
 async function back(){
   if(writable.value&&await beforeLeave()===false)return
@@ -198,6 +273,7 @@ async function generate(index?:number){
   }
 }
 async function save(publish=false){
+  if(fileMode.value)return saveFile(publish)
   const a=paper.value!
   if(!a.title.trim()||!a.deadline||!a.questions.length||a.questions.length>30||a.questions.some(q=>!q.answer.trim()||!q.topic.trim()||q.stem.trim().length<2||!q.max))
     throw Error('请填写标题、截止时间及 1 至 30 道题的题干、分值、知识点和答案')
@@ -224,16 +300,10 @@ function choice(q:Question,i:number){return q.kind==='single'?'ABCD'.charAt(i):q
 <small v-if="demo">模拟学生与成绩仅供演示，不纳入真实学情。</small>
 </div>
 <div class="line"><el-radio-group v-model="filter"><el-radio-button v-for="s in isTeacher?['','进行中','已截止','草稿']:['','待完成','作答中','已提交','已批改','已截止']" :key="s" :value="s">{{s||'全部'}}</el-radio-button></el-radio-group></div>
-<section v-if="isTeacher&&trend.length"><h2>历次作业平均得分率 · 按截止时间</h2>
-<svg viewBox="0 0 500 130" width="100%" height="155" aria-label="作业平均得分率趋势">
-<path d="M12 15H488 M12 65H488 M12 115H488" stroke="var(--app-border)"/>
-<polyline :points="trend.map((r,i)=>point(r,i).join(',')).join(' ')" fill="none" stroke="var(--app-primary)" stroke-width="2"/>
-<circle v-for="(r,i) in trend" :key="r.id" :cx="point(r,i)[0]" :cy="point(r,i)[1]" r="4" fill="var(--app-primary)"><title>{{r.title}} · {{Math.round(100*r.average!/r.total)}}%</title></circle>
-</svg><div class="line"><small v-for="r in trend" :key="r.id">{{r.title}} · {{Math.round(100*r.average!/r.total)}}%</small></div></section>
 <section v-for="r in visible" :key="r.id">
-<header><h2>{{r.title}}</h2><el-tag>{{r.status||r.state}}</el-tag></header>
+<header><h2>{{r.title}} <span v-if="!demo&&alerts.has(r.id)" class="unread">{{alerts.get(r.id)}}</span></h2><el-tag>{{r.status||r.state}}</el-tag></header>
 <p v-if="!isTeacher">{{r.reminder?'教师提醒 · 请及时提交　':''}}已答 {{r.saved}} / {{r.count}}</p>
-<p>{{r.count}} 题 · 满分 {{r.total}} 分 · 截止 {{date(r.deadline)}}</p>
+<p>{{'attachment' in r&&r.attachment?'文件作业':r.count+' 题'}} · 满分 {{r.total}} 分 · 截止 {{date(r.deadline)}}</p>
 <p v-if="isTeacher&&r.state!=='草稿'">已交 {{r.submitted}} / {{r.enrolled}}　平均分 {{r.average??'—'}}　待批改 {{r.pending}}</p>
 <el-button type="primary" plain @click="task(()=>open(r.id))">{{r.state==='草稿'&&!demo?'编辑草稿':'查看作业'}}</el-button>
 </section>
@@ -242,8 +312,16 @@ function choice(q:Question,i:number){return q.kind==='single'?'ABCD'.charAt(i):q
 <template v-else>
 <el-alert v-if="demo" type="warning" :closable="false" title="演示班级 · 模拟成绩仅供查看，不纳入真实学情"/>
 <section v-if="draft&&!preview">
+<el-radio-group v-if="!paper.id" v-model="fileMode" aria-label="作业形式">
+<el-radio-button :value="false">在线答题</el-radio-button><el-radio-button :value="true">文件作业</el-radio-button>
+</el-radio-group>
 <div class="line"><el-input v-model="paper.title" maxlength="100" placeholder="作业标题" style="max-width:400px"/>
 截止 <el-date-picker type="datetime" v-model="paper.deadline" :clearable="false"/></div>
+<template v-if="fileMode">
+<el-input type="textarea" :rows="4" maxlength="1500" show-word-limit v-model="instructions" placeholder="作业要求，例如按附件完成实验，上传 PDF 报告"/>
+<div class="line">满分 <el-input-number :min="1" :max="1000" :precision="0" v-model="points"/> <small>教师手动评分</small></div>
+</template>
+<template v-else>
 <h2>AI 组卷</h2>
 <div class="line">
 <el-select clearable v-model="plan.document_id" placeholder="全部已索引课件" style="width:250px"><el-option v-for="d in docs" :key="d.id" :label="d.filename" :value="d.id"/></el-select>
@@ -251,11 +329,30 @@ function choice(q:Question,i:number){return q.kind==='single'?'ABCD'.charAt(i):q
 <div class="line"><label v-for="(name,k) in kinds" :key="k">{{name}} <el-input-number size="small" v-model="plan[k]" :min="0" :max="k==='short'?3:8"/></label>
 <el-button @click="task(()=>generate())">AI 添加题目</el-button></div>
 <small>每次生成 1 至 10 题。请核对原文、参考答案和评分要点后发布。</small>
+</template>
 </section>
-<div class="line"><b>{{paper.questions.length}} 题 · 满分 {{total}} 分</b>
+<div class="line"><b>{{fileMode?'文件作业':paper.questions.length+' 题'}} · 满分 {{fileMode?points:total}} 分</b>
 <span>{{date(paper.deadline)}} 截止</span>
 <el-button v-if="draft" @click="preview=!preview">{{preview?'继续编辑':'学生视角预览'}}</el-button></div>
-<div v-if="!isTeacher" class="line">
+<section v-if="fileMode" id="question-0">
+<h2>作业文件</h2>
+<p v-if="!draft||preview">{{instructions}}</p>
+<p v-if="pendingFile">{{pendingFile.name}} · 保存或发布后上传</p>
+<el-button v-else-if="paper.attachment" :icon="Download" link type="primary" @click="downloadFile(0,paper.attachment)">{{paper.attachment}}</el-button>
+<template v-if="!isTeacher">
+<h2 class="answer-heading">我的答卷 · {{paper.status}}</h2>
+<el-button v-if="paper.answers[0]" link type="primary" :icon="Download" @click="downloadFile(currentUser()!.id,paper.answers[0])">{{paper.answers[0]}}</el-button>
+<p>{{writable?'上传后还需点击“提交作业”。交卷前可更换文件。':'截止后可查看教师评分和评语。'}}</p>
+<p v-if="paper.marks">教师评语 · {{paper.marks[0]?.feedback||'暂无评语'}}</p>
+</template>
+<label v-if="draft&&!preview||writable" class="upload-area">
+<input type="file" :accept="accept" :disabled="busy" :aria-label="isTeacher?'上传作业文件':'上传答卷'" @change="chooseFile"/>
+<el-icon :size="24"><UploadFilled/></el-icon>
+<b>{{isTeacher?(pendingFile||paper.attachment?'更换作业文件':'上传作业文件'):(paper.answers[0]?'更换答卷':'上传答卷')}}</b>
+<small>{{fileHint}}</small>
+</label>
+</section>
+<div v-if="!isTeacher&&!fileMode" class="line">
 <el-button v-for="(v,i) in paper.answers" :key="i" size="small" :type="v.trim()?'primary':'default'" @click="jump(i)">{{i+1}}</el-button>
 <small>{{paper.status}} · {{note||'截止后公布已批改的答案及成绩'}}</small>
 <el-button v-if="note.startsWith('保存失败')" @click="task(()=>flush())">重试</el-button>
@@ -296,17 +393,18 @@ function choice(q:Question,i:number){return q.kind==='single'?'ABCD'.charAt(i):q
 <template v-if="person">
 <article v-for="(m,i) in person.marks" :key="i">
 <b>{{i+1}}. {{paper.questions[i]?.stem}}</b>
-<p>学生回答 · {{person.answers[i]||'未作答'}}<br/>参考答案 · {{paper.questions[i]?.answer}}</p>
+<div class="line" v-if="fileMode"><el-button type="primary" plain :icon="Download" @click="downloadFile(person!.id,person!.answers[i]!)">下载答卷 · {{person.answers[i]}}</el-button></div>
+<p v-else>学生回答 · {{person.answers[i]||'未作答'}}<br/>参考答案 · {{paper.questions[i]?.answer}}</p>
 <el-input-number v-model="m.points" :disabled="demo" :min="0" :max="paper.questions[i]?.max" :precision="1"/> / {{paper.questions[i]?.max}} 分
 <el-input v-model="m.feedback" :disabled="demo" type="textarea" placeholder="教师评语"/>
 </article>
 <details v-for="r in person.reviews" :key="r.at"><summary>{{date(r.at)}} 复核前记录</summary>
 <div v-for="(m,i) in r.previous" :key="i">第 {{i+1}} 题 · {{m.points??'待批'}} 分 · {{m.feedback}}</div></details>
 <div v-if="!demo" class="line"><el-button type="primary" @click="task(()=>review('review'))">保存复核</el-button>
-<el-button v-if="person.status==='待批改'" @click="task(()=>review('retry'))">重试 AI 批改</el-button></div>
+<el-button v-if="!fileMode&&person.status==='待批改'" @click="task(()=>review('retry'))">重试 AI 批改</el-button></div>
 </template></el-drawer>
 <h2 v-if="paper.marks">成绩 {{sum(paper.marks)}} / {{paper.total}} 分 · 得分率 {{Math.round(sum(paper.marks)*100/paper.total)}}%<template v-if="accuracy!=null"> · 客观题正确率 {{accuracy}}%</template></h2>
-<section v-for="(q,i) in paper.questions" :key="i" :id="'question-'+i">
+<section v-for="(q,i) in fileMode?[]:paper.questions" :key="i" :id="'question-'+i">
 <header><h2>{{i+1}}. {{kinds[q.kind]}} · {{q.max}} 分</h2>
 <div v-if="draft&&!preview"><el-button text @click="task(()=>generate(i))">AI 换题</el-button><el-button text type="danger" @click="paper.questions.splice(i,1)">删除</el-button></div></header>
 <template v-if="draft&&!preview">
@@ -331,9 +429,9 @@ function choice(q:Question,i:number){return q.kind==='single'?'ABCD'.charAt(i):q
 <p v-if="paper.marks">得分 {{paper.marks[i]?.points}} · {{paper.marks[i]?.feedback}}<br/>参考答案 · {{q.answer}}　{{q.explanation}}</p>
 <el-button v-if="q.source&&!preview" link type="primary" @click="source=q.source">课件出处 · {{q.source.filename}}</el-button>
 </section>
-<el-button v-if="writable" type="primary" @click="task(submit)">提交作业</el-button>
+<el-button v-if="writable" :disabled="fileMode&&!paper.answers[0]" type="primary" @click="task(submit)">提交作业</el-button>
 <section v-if="draft" class="line">
-<template v-if="!preview"><el-button v-for="(name,k) in kinds" :key="k" @click="add(k)">＋ {{name}}</el-button></template>
+<template v-if="!preview&&!fileMode"><el-button v-for="(name,k) in kinds" :key="k" @click="add(k)">＋ {{name}}</el-button></template>
 <el-button @click="task(()=>save())">保存草稿</el-button><el-button type="primary" @click="task(()=>save(true))">发布作业</el-button>
 </section>
 </template>
@@ -341,6 +439,12 @@ function choice(q:Question,i:number){return q.kind==='single'?'ABCD'.charAt(i):q
 </main>
 </template>
 <style scoped>
+.unread{font-size:12px;font-weight:500;color:var(--el-color-danger);white-space:nowrap;margin-left:6px}
+.unread:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:2px}
+.answer-heading{margin-top:24px}
+.upload-area{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;padding:22px 12px;margin-top:14px;border-radius:10px;border:1px dashed var(--el-border-color-darker);color:var(--app-primary);text-align:center}
+.upload-area:hover,.upload-area:focus-within{border-color:var(--app-primary);background:var(--el-color-primary-light-9)}
+.upload-area input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 article{padding:14px 0;line-height:1.8;border-bottom:1px solid var(--app-border)}
 article .el-textarea{margin-top:10px}
 .choices{display:flex;flex-direction:column;align-items:flex-start;gap:10px}

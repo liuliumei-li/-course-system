@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { notices } from '@/composables/notices'
 import { ArrowRight, Right, ChatDotRound, EditPen, Notebook, Reading, User, CircleCheck } from '@element-plus/icons-vue'
 import { displayName, isTeacher } from '@/composables/auth'
 import { activeCourse } from '@/composables/workspace'
@@ -17,7 +17,9 @@ interface Learning {
   topics: { name:string; score:number }[]
 }
 const learning = ref<Learning>()
-const due=ref<{deadline:string;title:string;reminder:boolean;done:boolean;state:string}[]>([])
+const due=computed(()=>isTeacher.value?[]:notices.value
+  .filter(n=>n.course_id===activeCourse.value?.id&&!n.event.startsWith('grade:'))
+  .sort((a,b)=>a.deadline.localeCompare(b.deadline)))
 const analytics = ref<CourseAnalytics>()
 const docs = ref<DocumentItem[]>([])
 const loading = ref(false)
@@ -44,10 +46,6 @@ watch(activeCourse, async (course,_,onCleanup)=>{
   let stale=false
   onCleanup(()=>{stale=true})
   docs.value=[]; analytics.value=undefined; learning.value=undefined
-  due.value=[]
-  if(course&&!isTeacher.value)void http.get<typeof due.value>(root.value+'/assignments').then(({data})=>{
-    if(!stale)due.value=data.filter(a=>!a.done&&a.state==='进行中').sort((a,b)=>a.deadline.localeCompare(b.deadline))
-  }).catch(()=>{if(!stale)ElMessage.warning('作业提醒暂时不可用')})
   error.value=''
   if (!course) return
   loading.value=true
@@ -81,7 +79,7 @@ watch(activeCourse, async (course,_,onCleanup)=>{
         <router-link to="/courses">全部课程 <el-icon><ArrowRight/></el-icon></router-link>
       </header>
       <router-link v-if="due.length" :to="root+'/assignments'">
-        <el-alert :closable="false" :type="due.some(d=>d.reminder)?'warning':'info'" :title="(due.some(d=>d.reminder)?'教师提醒 · ':'')+due.length+' 份待交作业 · '+due[0]!.title+' 将于 '+new Date(due[0]!.deadline).toLocaleString('zh-CN')+' 截止 →'"/>
+        <el-alert :closable="false" :type="due[0]!.label==='新作业'?'info':'warning'" :title="(due[0]!.label==='教师催交'?'教师提醒 · ':'')+due.length+' 份待交作业 · '+due[0]!.title+' 将于 '+new Date(due[0]!.deadline).toLocaleString('zh-CN')+' 截止 →'"/>
       </router-link>
       <div class="columns" v-loading="loading">
         <section>
