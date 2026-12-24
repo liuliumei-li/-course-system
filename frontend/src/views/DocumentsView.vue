@@ -423,7 +423,7 @@ onUnmounted(stopPolling)
         :placeholder="
           hasIndexed
             ? searchScope === null
-              ? '在本科目中检索知识点，例如：用例图的元素、黑盒测试'
+              ? '搜索课程中的知识点'
               : '只在这份课件里检索'
             : noContentHint
         "
@@ -507,6 +507,7 @@ onUnmounted(stopPolling)
     <!-- 课件库：卡片而不是表格。
          表格在"列多 + 内容长"时会被横向挤压（错误信息那列就被挤出去了），
          卡片可以自然换行，也更容易放类型图标和操作。 -->
+    <h3 class="catalog">课程资料 <span>{{ docs.length }}</span></h3>
     <div v-loading="loading" class="doc-grid">
       <article v-for="doc in docs" :key="doc.id" class="doc-card">
         <header class="card-head">
@@ -896,4 +897,36 @@ onUnmounted(stopPolling)
   padding-top: 6px;
   border-top: 1px solid var(--app-border);
 }
+
+.catalog { margin: 32px 0 14px; font-size: 17px; }
+.catalog span { color: var(--app-primary); margin-left: 6px; }
+.search-bar { background: var(--app-surface); border-radius: 12px; padding: 16px; }
+.doc-grid { display: block; background: var(--app-surface); border-radius: 14px; }
+.doc-card, .doc-card:hover {
+  display: grid;
+  grid-template-columns: 120px minmax(0,1fr) auto;
+  gap: 5px 20px;
+  align-items: center;
+  padding: 20px 24px;
+  border: 0;
+  box-shadow: none;
+  transform: none;
+}
+.doc-card + .doc-card { border-top: 1px solid var(--app-border); }
+.card-head { grid-row: 1 / 4; align-items: start; flex-direction: column; gap: 8px; }
+.doc-title, .doc-meta, .doc-error, .doc-time, .doc-hint { grid-column: 2; margin: 0; overflow-wrap: anywhere; }
+.doc-title { font-size: 17px; }
+.card-actions { grid-column: 3; grid-row: 1 / 4; margin: 0; padding: 0; border: 0; }
+@media(max-width: 720px) {
+  .search-bar { flex-wrap: wrap; padding: 10px; }
+  .scope-select { width: 100%; }
+  .scope-input { flex-basis: 55%; }
+  .doc-card, .doc-card:hover { display: flex; align-items: stretch; padding: 16px; gap: 10px; }
+  .card-head { flex-direction: row; }
+}
+
+
+.toolbar .left h2 { font-size: clamp(22px, 2.5vw, 29px); line-height: 1.4; }
+.toolbar .left { min-width: 0; }
+
 </style>

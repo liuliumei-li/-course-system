@@ -7,22 +7,22 @@
 
 :root {
   /* ---- 中性色 ---- */
-  --app-bg: #f7f8fa;          /* 页面底色 */
+  --app-bg: #f8f8fb;          /* 页面底色 */
   --app-surface: #ffffff;     /* 卡片/气泡 */
-  --app-surface-2: #f2f3f5;   /* 次级背景、hover */
-  --app-surface-3: #e9ebef;   /* 再深一层，用于选中态 */
-  --app-border: #eceef1;
-  --app-border-strong: #dfe2e7;
+  --app-surface-2: #f1f2f8;   /* 次级背景、hover */
+  --app-surface-3: #e7e8f2;   /* 再深一层，用于选中态 */
+  --app-border: #e3e4ed;
+  --app-border-strong: #d1d3e1;
 
   /* ---- 文本 ---- */
-  --app-text: #1f2329;
-  --app-text-2: #5c6470;
-  --app-text-3: #8f959e;
+  --app-text: #20213a;
+  --app-text-2: #50546c;
+  --app-text-3: #666980;
 
   /* ---- 主色 ---- */
-  --app-primary: #3370ff;
-  --app-primary-hover: #2b62e0;
-  --app-primary-weak: #eaf1ff;   /* 主色的浅底，用于用户气泡、选中项 */
+  --app-primary: #5146bc;
+  --app-primary-hover: #40369e;
+  --app-primary-weak: #eeecff;   /* 主色的浅底，用于用户气泡、选中项 */
 
   /* ---- 圆角 ---- */
   --app-r-sm: 8px;
@@ -42,9 +42,9 @@
 
   /* ---- 布局尺寸 ---- */
   --app-header-h: 60px;
-  --app-sidebar-w: 264px;
+  --app-sidebar-w: 246px;
   --app-citation-w: 320px;
-  --app-content-max: 760px; /* 对话流最大宽度，太宽会难读 */
+  --app-content-max: 720px; /* 对话流最大宽度，太宽会难读 */
 }
 
 /* 暗色：只覆盖变量，组件无需感知 */
@@ -58,11 +58,11 @@ html.dark {
 
   --app-text: #e7e9ec;
   --app-text-2: #a8b0bb;
-  --app-text-3: #6e7783;
+  --app-text-3: #999fb6;
 
-  --app-primary: #4c8dff;
-  --app-primary-hover: #6aa1ff;
-  --app-primary-weak: #18233a;
+  --app-primary: #b5acff;
+  --app-primary-hover: #d6cfff;
+  --app-primary-weak: #302d51;
 
   --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --app-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);

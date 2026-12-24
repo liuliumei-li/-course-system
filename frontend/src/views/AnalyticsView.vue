@@ -344,4 +344,20 @@ onMounted(load)
   font-size: 11px;
   color: var(--app-text-3);
 }
+
+.stats { gap: 0; background: var(--app-primary-weak); padding: 10px; border-radius: 14px; margin-bottom: 24px; }
+.stat { flex-direction: column-reverse; border: 0; box-shadow: none; background: transparent; }
+.num { font-size: 30px; color: var(--app-primary); }
+.panel { min-width: 0; padding: 22px; box-shadow: none; border: 0; }
+.trend { overflow-x: auto; }
+@media(max-width: 740px) {
+  .stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .columns { grid-template-columns: minmax(0,1fr); }
+  .panel { padding: 14px; }
+}
+
+
+.toolbar .left h2 { font-size: clamp(22px, 2.5vw, 29px); line-height: 1.4; }
+.toolbar .left { min-width: 0; }
+
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Wordmark from '@/components/Wordmark.vue'
 /**
  * 登录 / 注册页。
  *
@@ -34,6 +35,7 @@ function goNext() {
 }
 
 async function submit() {
+  if (submitting.value) return
   if (!form.username.trim() || !form.password) {
     ElMessage.warning('用户名和密码都要填')
     return
@@ -70,15 +72,20 @@ function fillDemo(role: 'teacher' | 'student') {
 
 <template>
   <div class="login-page">
+    <section class="intro">
+      <Wordmark />
+      <div class="statement">
+        <h1>带着问题，<br><em>读懂这门课。</em></h1>
+        <p>对照课件和视频学习，点击回答里的引用，<br>回到原文所在的页码或视频片段。</p>
+      </div>
+      <div class="demo">
+        <span>填入演示账号</span>
+        <button type="button" @click="fillDemo('student')">学生</button>
+        <button type="button" @click="fillDemo('teacher')">教师</button>
+      </div>
+    </section>
     <div class="login-card">
-      <header class="brand">
-        <div class="logo">课</div>
-        <div>
-          <h1>课程学习 · 智能问答</h1>
-          <p class="sub">登录后进入你的课程</p>
-        </div>
-      </header>
-
+      <h2>{{ mode === 'login' ? '欢迎回来' : '创建账号' }}</h2>
       <el-tabs v-model="mode" class="tabs">
         <el-tab-pane label="登录" name="login" />
         <el-tab-pane label="注册" name="register" />
@@ -86,7 +93,7 @@ function fillDemo(role: 'teacher' | 'student') {
 
       <el-form label-position="top" @submit.prevent="submit">
         <el-form-item label="用户名">
-          <el-input v-model="form.username" placeholder="例如：student" @keyup.enter="submit" />
+          <el-input v-model="form.username" placeholder="请输入用户名" />
         </el-form-item>
 
         <el-form-item label="密码">
@@ -94,8 +101,8 @@ function fillDemo(role: 'teacher' | 'student') {
             v-model="form.password"
             type="password"
             show-password
-            placeholder="至少 6 位"
-            @keyup.enter="submit"
+            :placeholder="mode === 'login' ? '请输入密码' : '至少 6 位'"
+
           />
         </el-form-item>
 
@@ -111,82 +118,44 @@ function fillDemo(role: 'teacher' | 'student') {
           </el-form-item>
         </template>
 
-        <el-button type="primary" class="submit" :loading="submitting" @click="submit">
+        <el-button type="primary" class="submit" :loading="submitting" native-type="submit">
           {{ title }}
         </el-button>
       </el-form>
 
-      <div class="demo">
-        <span>演示账号：</span>
-        <el-button link type="primary" @click="fillDemo('teacher')">教师 teacher</el-button>
-        <el-button link type="primary" @click="fillDemo('student')">学生 student</el-button>
-      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.login-page {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: var(--app-bg);
-}
-
-.login-card {
-  width: 100%;
-  max-width: 400px;
-  padding: 28px 28px 20px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-r);
-  background: var(--app-surface);
-  box-shadow: var(--app-shadow-lg);
-}
-
-.brand {
+.login-page { min-height: 100dvh; display: grid; grid-template-columns: 49% 1fr; background: var(--app-surface); }
+.intro {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 18px;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 48px;
+  padding: 7vh 6vw;
+  background: #292653;
+  color: #faf9ff;
 }
-
-.logo {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: var(--app-primary);
-  color: #fff;
-  font-weight: 700;
-}
-
-h1 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.sub {
-  margin: 2px 0 0;
-  font-size: 12px;
-  color: var(--app-text-3);
-}
-
-.tabs {
-  margin-bottom: 4px;
-}
-
-.submit {
-  width: 100%;
-  margin-top: 4px;
-}
-
-.demo {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--app-border);
-  font-size: 12px;
-  color: var(--app-text-3);
+h1 { font-size: clamp(40px,5.25vw,90px); line-height: 1.28; margin: 0; font-weight: 650; }
+em { color: #c4befe; font-style: normal; }
+p { margin: 28px 0 0; color: #dad9f0; line-height: 2; font-size: clamp(15px,1.2vw,20px); }
+.demo { display: flex; gap: 10px; align-items: center; color: #dad9f0; font-size: 14px; }
+.demo button { background: transparent; border: 1px solid #8785ab; padding: 9px 20px; border-radius: 8px; color: white; cursor: pointer; }
+.demo button:hover, .demo button:focus-visible { background: #464177; outline-color: white; }
+.login-card { margin: auto; width: min(368px,82%); padding: 40px 0; }
+h2 { font-size: 32px; margin: 0 0 24px; }
+.tabs { margin-bottom: 14px; }
+:deep(.el-tabs__item) { font-size: 16px; }
+:deep(.el-input__wrapper) { min-height: 48px; padding-inline: 15px; }
+.submit { width: 100%; height: 48px; font-size: 16px; margin-top: 10px; }
+@media(max-width: 780px) {
+  .login-page { display: block; }
+  .intro { padding: 24px 7%; gap: 24px; }
+  .statement p { display: none; }
+  h1 { font-size: 34px; }
+  .login-card { width: min(86%,380px); padding: 26px 0; }
+  h2 { font-size: 24px; margin-bottom: 8px; }
 }
 </style>

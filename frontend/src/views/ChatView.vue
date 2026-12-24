@@ -19,6 +19,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { askStream, deleteConversation, listConversations, listMessages } from '@/api/chat'
 import type { Conversation, SourceRef } from '@/api/types'
+import { getCourse } from '@/api/course'
 import VideoPlayer from '@/components/VideoPlayer.vue'
 import { withToken } from '@/composables/auth'
 import {
@@ -321,7 +322,25 @@ function onEnter() {
   send()
 }
 
+const historyOpen = ref(false)
+const courseName = ref('课程问答')
+const prompts = [
+  ['解释概念', '请结合课件，用一个具体例子解释：'],
+  ['对比知识点', '请从定义和应用场景两方面，比较以下两个概念：'],
+  ['复习章节', '请列出这一章的重点，并给出一道自测题：'],
+]
+function fillPrompt(text: string) {
+  input.value = text
+  nextTick(() => {
+    autoGrow()
+    inputRef.value?.focus()
+  })
+}
+
 onMounted(async () => {
+  getCourse(courseId.value).then(c => { courseName.value = c.name }).catch(() => {
+    // 课程标题加载失败时仍可继续使用问答
+  })
   await loadConversations()
   // 从学情监控页点「查看」进来时带着 ?conversation=N，直接打开那条会话
   const target = route.query.conversation
@@ -337,14 +356,16 @@ onUnmounted(() => controller?.abort())
 <template>
   <div class="chat-layout">
     <!-- ========== 左栏：会话历史 ========== -->
-    <aside class="sidebar">
-      <button class="new-chat" @click="startNew">
+    <aside class="sidebar" :class="{ expanded: historyOpen }">
+      <button class="mobile-btn" @click="historyOpen = false">返回问答</button>
+      <button class="new-chat" @click="historyOpen = false; startNew()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <path d="M12 5v14M5 12h14" />
         </svg>
         新对话
       </button>
 
+      <h2 class="history-label">历史会话</h2>
       <div class="conv-list">
         <div
           v-for="c in conversations"
@@ -352,7 +373,7 @@ onUnmounted(() => controller?.abort())
           class="conv-row"
           :class="{ active: c.id === conversationId }"
         >
-          <button type="button" class="conv-item" @click="openConversation(c.id)">
+          <button type="button" class="conv-item" @click="historyOpen = false; openConversation(c.id)">
             <span class="conv-title">{{ c.title }}</span>
             <span class="conv-time">{{ shortTime(c.created_at) }}</span>
           </button>
@@ -372,44 +393,22 @@ onUnmounted(() => controller?.abort())
         <p v-if="conversations.length === 0" class="sidebar-empty">还没有对话记录</p>
       </div>
 
-      <div class="sidebar-foot">
-        <el-tooltip content="返回课程资料页" placement="top">
-          <button class="ghost-btn" @click="router.push(`/courses/${courseId}`)">← 资料页</button>
-        </el-tooltip>
-      </div>
     </aside>
 
     <!-- ========== 中栏：对话流 ========== -->
-    <main class="conversation">
+    <main class="conversation" :class="{ collapsed: historyOpen, fresh: !messages.length }">
       <header class="conv-header">
+        <button class="mobile-btn" @click="historyOpen = true">历史会话</button>
         <div class="conv-title-wrap">
-          <h1>课程问答</h1>
-          <span class="conv-sub">基于本课程资料作答，回答均标注出处</span>
+          <h1 :title="courseName">{{ courseName }}</h1>
+          <router-link :to="`/courses/${courseId}`">课程资料</router-link>
         </div>
       </header>
-
       <div ref="listRef" class="messages">
-        <!-- 空态：不要用 el-empty，那个插画太"组件库味"，自己画一个轻的 -->
-        <div v-if="messages.length === 0" class="empty">
-          <div class="empty-orb">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-          </div>
-          <h2>就这门课的资料提个问题</h2>
-          <p>例如：软件需求分析要做什么？ / 瀑布模型和敏捷的区别？</p>
-
-          <div class="examples">
-            <button class="example" @click="input = '什么是软件过程'; send()">什么是软件过程</button>
-            <button class="example" @click="input = '需求工程包括哪些活动'; send()">
-              需求工程包括哪些活动
-            </button>
-            <button class="example" @click="input = '瀑布模型的核心思想'; send()">
-              瀑布模型的核心思想
-            </button>
-          </div>
+        <div v-if="!messages.length" class="empty">
+          <h2>想弄懂哪个<span>知识点？</span></h2>
+          <p>结合课程资料作答，点击引用编号可以查看原文。</p>
         </div>
-
         <TransitionGroup v-else name="msg" tag="div" class="msg-group">
           <div
             v-for="(m, i) in messages"
@@ -470,7 +469,7 @@ onUnmounted(() => controller?.abort())
             ref="inputRef"
             v-model="input"
             rows="1"
-            placeholder="输入问题，回车发送"
+            aria-label="课程问题" placeholder="输入你的问题…"
             :disabled="streaming"
             @input="autoGrow"
             @keydown.enter.exact.prevent="onEnter"
@@ -490,7 +489,13 @@ onUnmounted(() => controller?.abort())
             </svg>
           </button>
         </div>
-        <p class="composer-hint">回车发送 · Shift + 回车换行 · 回答基于课程资料并标注页码</p>
+        <div v-if="!messages.length && !input" class="examples">
+          <button v-for="[label, text] in prompts" :key="label" class="example" @click="fillPrompt(text)">
+            {{ label }}
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>
+          </button>
+        </div>
+        <p v-else class="composer-hint">回车发送 · Shift + 回车换行 · 回答基于课程资料并标注页码</p>
       </div>
     </main>
 
@@ -569,7 +574,7 @@ onUnmounted(() => controller?.abort())
 .chat-layout {
   display: grid;
   grid-template-columns: var(--app-sidebar-w) minmax(0, 1fr) var(--app-citation-w);
-  height: calc(100vh - var(--app-header-h));
+  height: calc(100dvh - var(--app-header-h));
   background: var(--app-bg);
 }
 
@@ -707,27 +712,6 @@ onUnmounted(() => controller?.abort())
   color: var(--app-text-3);
 }
 
-.sidebar-foot {
-  padding-top: 8px;
-  border-top: 1px solid var(--app-border);
-}
-
-.ghost-btn {
-  width: 100%;
-  padding: 8px;
-  border: none;
-  border-radius: var(--app-r-sm);
-  background: transparent;
-  color: var(--app-text-2);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background-color var(--app-dur) var(--app-ease);
-}
-
-.ghost-btn:hover {
-  background: var(--app-surface-2);
-}
-
 /* ========== 中栏 ========== */
 .conversation {
   display: flex;
@@ -801,10 +785,10 @@ onUnmounted(() => controller?.abort())
 
 /* 用户：主色实底，白字，右下角收角 */
 .msg-row.user .bubble {
-  background: var(--app-primary);
+  background: var(--action);
   color: #fff;
   border-bottom-right-radius: 6px;
-  box-shadow: 0 2px 10px rgba(51, 112, 255, 0.25);
+  box-shadow: 0 2px 10px rgba(32,33,58,.08);
 }
 
 /* 助手：纯表面色，无边框，仅靠极轻的投影区分层级 */
@@ -920,61 +904,27 @@ onUnmounted(() => controller?.abort())
 }
 
 /* ========== 空态 ========== */
-.empty {
-  max-width: var(--app-content-max);
-  margin: 8vh auto 0;
-  text-align: center;
-}
-
-.empty-orb {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 16px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: var(--app-primary);
-  background: var(--app-primary-weak);
-}
-
-.empty h2 {
-  margin: 0 0 6px;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--app-text);
-}
-
-.empty p {
-  margin: 0 0 20px;
-  font-size: 13px;
-  color: var(--app-text-3);
-}
-
-.examples {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-
-.example {
-  padding: 7px 14px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-r-full);
-  background: var(--app-surface);
-  color: var(--app-text-2);
-  font-size: 12.5px;
-  cursor: pointer;
-  transition: all var(--app-dur) var(--app-ease);
-}
-
-.example:hover {
-  border-color: var(--app-primary);
-  color: var(--app-primary);
-  transform: translateY(-1px);
-}
-
-/* ========== 输入区 ========== */
+.conversation { background: var(--app-surface); }
+.sidebar { background: var(--app-bg); padding: 20px 14px; }
+.history-label { margin: 22px 10px 6px; color: var(--app-text-3); font-size: 13px; font-weight: 550; }
+.new-chat { background: var(--app-primary-weak); color: var(--app-primary); border: none; height: 42px; font-size: 15px; }
+.mobile-btn { display: none; }
+.conv-title-wrap { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.conv-title-wrap h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv-title-wrap a { flex-shrink: 0; color: var(--app-primary); font-size: 14px; text-decoration: none; }
+.fresh { overflow-y: auto; }
+.fresh .messages { flex: none; margin-top: auto; }
+.fresh .composer { margin-bottom: auto; padding-bottom: 10vh; }
+.empty { max-width: var(--app-content-max); margin: auto; }
+.empty h2 { font-size: clamp(24px,3vw,38px); margin: 0; font-weight: 620; }
+.empty h2 span { color: var(--app-primary); }
+.empty p { margin: 8px 0 12px; font-size: 15px; color: var(--app-text-2); }
+.examples { display: flex; gap: 10px; flex-wrap: wrap; width: 100%; max-width: var(--app-content-max); margin-top: 10px; }
+.example { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 0; border-radius: 9px; background: var(--app-surface-2); color: var(--app-text-2); cursor: pointer; font-size: 14px; }
+.example:hover { background: var(--app-primary-weak); color: var(--app-primary); }
+.msg-row.assistant .bubble { max-width: 100%; line-height: 1.9; font-size: 16px; box-shadow: none; }
+.conv-row:focus-within .conv-del { opacity: 1; }
+@media (hover: none) { .conv-del { opacity: 1; } }
 .composer {
   padding: 8px 32px 18px;
   display: flex;
@@ -1036,7 +986,7 @@ onUnmounted(() => controller?.abort())
 }
 
 .icon-btn.send {
-  background: var(--app-primary);
+  background: var(--action);
   color: #fff;
 }
 
@@ -1260,4 +1210,20 @@ onUnmounted(() => controller?.abort())
     padding-right: 16px;
   }
 }
+
+.composer-box { padding: 14px 16px; border-radius: 18px; box-shadow: var(--app-shadow); }
+.composer-box textarea { font-size: 16px; min-width: 0; }
+.fresh .composer-box textarea { min-height: 84px; }
+.icon-btn.send:hover:not(:disabled) { background: #40369e; }
+@media(max-width: 960px) {
+  .sidebar.expanded { display: flex; }
+  .conversation.collapsed { display: none; }
+  .conv-header { gap: 12px; align-items: center; padding: 12px 16px; }
+  .mobile-btn { flex-shrink: 0; background: var(--app-surface-2); color: var(--app-primary); border-radius: 8px; padding: 10px; border: none; }
+  .conv-header .mobile-btn, .expanded .mobile-btn { display: block; }
+  .examples { gap: 6px; }
+  .example { gap: 4px; font-size: 13px; padding: 10px 8px; }
+  .fresh .composer { padding-bottom: 24px; }
+}
+
 </style>

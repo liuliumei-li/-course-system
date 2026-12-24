@@ -7,7 +7,7 @@
  *   form              → 表单输入，用 reactive（字段逐个变）
  *   dialogVisible     → 纯 UI 开关
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'        // ← 新增：编程式跳转
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -208,109 +208,55 @@ async function togglePublish(course: Course, published: boolean) {
 
 // 挂载时拉一次
 onMounted(load)
+const query = ref('')
+const groups = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  const lists = [{ label: isTeacher.value ? '我创建的' : '已选课程', items: courses.value, joined: true }]
+  if (!isTeacher.value && available.value.length) {
+    lists.push({ label: '可选课程', items: available.value, joined: false })
+  }
+  return lists.map(group => ({
+    ...group,
+    items: group.items.filter(c => [c.name, c.code, c.description].some(v => v?.toLowerCase().includes(keyword))),
+  }))
+})
 </script>
 
 <template>
   <!-- 限制最大宽度并居中，避免超宽屏上表格被拉得太散 -->
   <div class="page">
     <div class="toolbar">
-      <h2>{{ isTeacher ? '我的课程' : '我选的课程' }}</h2>
-      <!-- 只有老师能建课；学生看到的是"选课"入口 -->
-      <el-button v-if="isTeacher" type="primary" @click="dialogVisible = true">
-        新建课程
-      </el-button>
+      <h2>课程中心</h2>
+      <el-input v-model="query" class="filter" clearable placeholder="搜索课程名称、代码或简介" aria-label="搜索课程" />
+      <el-button v-if="isTeacher" type="primary" @click="dialogVisible = true">新建课程</el-button>
     </div>
-
-    <!-- 表格只在有课（或正在加载）时出现。
-         空列表时 Element Plus 会渲染一个巨大的 "No Data" 空表，
-         下面又跟一句"还没有选课"，等于把同一件事说了两遍，
-         还把学生真正要点的"可选课程"挤到一屏之外。 -->
-    <el-table
-      v-if="loading || courses.length"
-      :data="courses"
-      v-loading="loading"
-      stripe
-      style="width: 100%"
-    >
-      <el-table-column prop="id" label="ID" width="70" />
-      <!-- 课程名就是入口：学习系统里"点课程名进课程"是最自然的约定，
-           右下角再放一个按钮反而重复 -->
-      <el-table-column label="课程名" min-width="180">
-        <template #default="{ row }">
-          <router-link :to="`/courses/${row.id}`" class="course-link">
-            {{ row.name }}
-          </router-link>
-        </template>
-      </el-table-column>
-      <el-table-column prop="code" label="课程代码" width="140" />
-      <el-table-column prop="description" label="简介" min-width="200" show-overflow-tooltip />
-
-      <el-table-column label="创建时间" width="180">
-        <template #default="{ row }">
-          {{ new Date(row.created_at).toLocaleString() }}
-        </template>
-      </el-table-column>
-
-      <!-- 发布开关：教师专属。未发布的课程学生看不到、也选不了 -->
-      <el-table-column v-if="isTeacher" label="发布" width="90">
-        <template #default="{ row }">
-          <el-switch
-            :model-value="row.is_published"
-            size="small"
-            @change="(v: string | number | boolean) => togglePublish(row, Boolean(v))"
-          />
-        </template>
-      </el-table-column>
-
-      <!-- 入口在课程名上，这里只放次要操作 -->
-      <el-table-column label="操作" :width="isTeacher ? 140 : 90" fixed="right">
-        <template #default="{ row }">
-          <!-- 学情监控、编辑都是教师专属；删除收进编辑弹窗，避免误触 -->
-          <el-button
-            v-if="isTeacher"
-            type="primary"
-            link
-            @click="router.push(`/courses/${row.id}/analytics`)"
-          >
-            学情
-          </el-button>
-          <el-button v-if="isTeacher" type="primary" link @click="openEdit(row)">
-            编辑
-          </el-button>
-          <!-- 学生：退课。没有这个入口，学生选错课就只能一直留着 -->
-          <el-button v-if="!isTeacher" type="danger" link @click="unenroll(row)">
-            退课
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-
-    <!-- 空状态：教师提示建课，学生提示选课（可选课程就在下面，不用滚屏） -->
-    <el-empty
-      v-if="!loading && courses.length === 0"
-      :description="
-        isTeacher
-          ? '还没有课程，点右上角新建一门'
-          : available.length
-            ? '还没有选课，从下面挑一门加入'
-            : '暂时没有可选的课程，等老师发布后再来看看'
-      "
-    />
-
-    <!-- 学生专属：可选课程。没有这块，学生会陷入"看不到课→没法选课→永远看不到课"的死循环 -->
-    <section v-if="!isTeacher && available.length" class="available">
-      <h3>可选的课程（{{ available.length }}）</h3>
-      <div class="available-grid">
-        <article v-for="c in available" :key="c.id" class="available-card">
-          <div class="card-head">
-            <strong>{{ c.name }}</strong>
-            <span class="code">{{ c.code }}</span>
+    <div v-loading="loading" class="library">
+      <section v-for="group in groups" :key="group.label">
+        <h3>{{ group.label }} <span>{{ group.items.length }}</span></h3>
+        <article v-for="c in group.items" :key="c.id">
+          <div class="details">
+            <router-link v-if="group.joined" :to="`/courses/${c.id}`">{{ c.name }}</router-link>
+            <strong v-else>{{ c.name }}</strong>
+            <p v-if="c.description">{{ c.description }}</p>
+            <small>{{ c.code }} <template v-if="group.joined"> · ID {{ c.id }} · 创建于 {{ new Date(c.created_at).toLocaleString() }}</template></small>
           </div>
-          <p class="desc">{{ c.description || '暂无简介' }}</p>
-          <el-button size="small" type="primary" @click="enroll(c)">加入课程</el-button>
+          <div class="controls">
+            <template v-if="isTeacher">
+              <el-switch :model-value="c.is_published" :aria-label="'发布' + c.name" active-text="发布"
+                @change="(v: string | number | boolean) => togglePublish(c, Boolean(v))" />
+              <el-button link @click="router.push(`/courses/${c.id}/analytics`)">学情</el-button>
+              <el-button link @click="openEdit(c)">编辑</el-button>
+            </template>
+            <el-button v-else-if="group.joined" link @click="unenroll(c)">退课</el-button>
+            <el-button v-if="group.joined" type="primary" plain @click="router.push(`/courses/${c.id}`)">进入课程</el-button>
+            <el-button v-else type="primary" @click="enroll(c)">加入课程</el-button>
+          </div>
         </article>
-      </div>
-    </section>
+        <p v-if="!loading && !group.items.length" class="notice">
+          {{ query.trim() ? '没有匹配的课程，请换个关键词。' : isTeacher ? '点击「新建课程」创建第一门课。' : available.length ? '从下方选择一门课程加入。' : '还没有课程，等待老师发布后再来看看。' }}
+        </p>
+      </section>
+    </div>
 
     <el-dialog v-model="dialogVisible" title="新建课程" width="420px">
       <el-form label-width="80px">
@@ -363,91 +309,29 @@ onMounted(load)
 </template>
 
 <style scoped>
-.page {
-  max-width: 1100px;
-  margin: 0 auto;
-  /* 布局外壳去掉了 padding（聊天页要贴边），普通页面在这里补回来 */
-  padding: 24px;
-}
-
-/* 编辑弹窗底部：删除在左，取消/保存在右 */
-.edit-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-/* 清掉 h2 默认外边距，否则它和右侧按钮不在同一水平线 */
-.toolbar h2 {
-  margin: 0;
-  font-size: 18px;
-}
-
-/* 课程名当入口：主色 + 悬停下划线。
-   字号比正文略大，让人一眼看出"这是本行的主体，不是普通字段" */
-.course-link {
-  color: var(--app-primary);
-  font-size: 14px;
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.course-link:hover {
-  text-decoration: underline;
-}
-
-/* ---- 学生：可选课程 ---- */
-.available {
-  margin-top: 28px;
-}
-
-.available h3 {
-  margin: 0 0 12px;
-  font-size: 15px;
-  color: var(--app-text-2);
-}
-
-.available-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
-}
-
-.available-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-r);
-  background: var(--app-surface);
-  box-shadow: var(--app-shadow);
-}
-
-.card-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.code {
-  font-size: 11px;
-  color: var(--app-text-3);
-}
-
-.desc {
-  flex: 1;
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--app-text-2);
+.page { margin: auto; }
+.toolbar, .controls, article, .edit-footer { display: flex; align-items: center; gap: 16px; }
+.toolbar, .controls { flex-wrap: wrap; }
+.controls .el-button { margin: 0; }
+.edit-footer { justify-content: space-between; }
+h2 { margin: 0 auto 0 0; }
+.filter { max-width: 325px; --el-input-height: 40px; }
+.library { min-height: 120px; }
+section { margin-top: 36px; }
+h3 { font-size: 16px; margin: 0 0 12px; }
+h3 span { margin-left: 6px; font-size: 14px; color: var(--app-primary); }
+article, .notice { background: var(--app-surface); padding: 23px 26px; }
+article:first-of-type { border-radius: 14px 14px 0 0; }
+article:last-of-type { border-end-start-radius: 14px; border-end-end-radius: 14px; }
+article + article { border-top: 1px solid var(--app-border); }
+.details { flex: 1; overflow-wrap: anywhere; }
+a, strong { color: var(--app-text); font-size: 19px; font-weight: 620; text-decoration: none; }
+a:hover { color: var(--app-primary); text-decoration: underline; text-underline-offset: 4px; }
+p { font-size: 14px; margin: 5px 0; color: var(--app-text-2); }
+small { display: block; color: var(--app-text-3); margin-top: 8px; font-size: 13px; }
+@media(max-width: 760px) {
+  .filter { order: 3; max-width: none; }
+  article { flex-direction: column; align-items: stretch; padding: 18px; }
+  .controls { justify-content: flex-end; gap: 12px; }
 }
 </style>

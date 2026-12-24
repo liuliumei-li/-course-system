@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Wordmark from './components/Wordmark.vue'
 /**
  * 应用外壳：顶栏 + 路由出口。
  * 保持"薄"——只放导航、用户信息和主题开关，业务状态归各页面。
@@ -44,19 +45,14 @@ async function onLogout() {
   <div class="app">
     <!-- 登录页不显示顶栏，否则会有一个"点了没反应"的导航 -->
     <header v-if="isLoggedIn && route.name !== 'login'" class="app-header">
-      <div class="brand">
-        <!-- 一个小小的标识块，比纯文字更像产品 -->
-        <span class="logo">课</span>
-        <span class="brand-text">课程学习 · 智能问答</span>
-      </div>
-
+      <router-link class="brand" to="/courses"><Wordmark /></router-link>
       <nav class="nav">
         <router-link
           to="/courses"
           class="nav-link"
           :class="{ active: route.path.startsWith('/courses') }"
         >
-          课程
+          我的课程
         </router-link>
       </nav>
 
@@ -113,32 +109,7 @@ async function onLogout() {
     border-color var(--app-dur) var(--app-ease);
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  white-space: nowrap;
-}
-
-.logo {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--app-primary);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 2px 8px rgba(51, 112, 255, 0.35);
-}
-
-.brand-text {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--app-text);
-}
-
+.brand { color: var(--app-primary); text-decoration: none; display: flex; }
 .nav {
   display: flex;
   gap: 4px;
@@ -247,5 +218,15 @@ html.dark .role-tag.student {
 .app-main {
   flex: 1;
   min-height: 0; /* 让子元素的 100% 高度生效，聊天页要用 */
+}
+
+.app-header { padding: 0 clamp(16px,3vw,44px); box-shadow: none; }
+.role-tag.student { background: var(--app-primary-weak); color: var(--app-primary); }
+@media(max-width: 660px) {
+  .nav { display: none; }
+  .app-header { gap: 8px; }
+  .user { min-width: 0; margin-right: 0; gap: 4px; }
+  .user-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .text-btn, .theme-btn, .role-tag { flex-shrink: 0; }
 }
 </style>
