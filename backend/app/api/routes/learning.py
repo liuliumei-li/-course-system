@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.api.routes.practice import Database, Owner, detail, member
 from app.core.deps import require_teacher
-from app.db.models import Course, LearningDemo, Practice
+from app.db.models import Course, LearningDemo, Practice, Assignment, AnswerSheet
+from app.core.clock import school_day, utc_now
 from app.services.learning import analyze, attempts, simulate
 from app.services.practice import InvalidOutput, Plan, _request, generate
 
@@ -17,8 +18,28 @@ def dataset(course_id: int, uid: Owner, db: Database, sample: int = Query(0, ge=
     demo = db.get(LearningDemo, course_id)
     if sample and not demo:
         raise HTTPException(404, "模拟数据尚未生成或已清除。")
-    rows = demo.students[sample - 1] if sample else attempts(db, course_id, uid)
-    return dict(**analyze(rows), has_demo=bool(demo), sample=sample)
+    rows = demo.students[sample - 1] if sample else list(attempts(db, course_id, uid))
+    result = analyze(rows)
+    if not sample:
+        # 仅合并错题，练习正确率和练习趋势不计入正式作业。
+        extra = []
+        papers = db.query(Assignment, AnswerSheet).join(AnswerSheet).filter(
+            Assignment.course_id == course_id, Assignment.demo.is_(False), Assignment.deadline <= utc_now(),
+            AnswerSheet.student_id == uid, AnswerSheet.submitted.is_not(None))
+        for a,s in papers:
+            if not s.marks or any(m["points"] is None for m in s.marks):
+                continue
+            for q,m,v in zip(a.questions,s.marks,s.answers):
+                if m["points"] >= q["max"]:
+                    continue
+                source = q["source"] or dict(filename=a.title, document_id=0, location_type="page",
+                                            location_value=0, text=q["topic"]+"\n"+(q["explanation"] or q["answer"]))
+                extra.append(dict(day=school_day(a.deadline), question=dict(q,source=source),
+                                  result=dict(m,response=v,points=round(m["points"]*10/q["max"],3))))
+        if extra:
+            merged = analyze(sorted(extra+rows,key=lambda row:row["day"]))
+            result.update(errors=merged["errors"],types=merged["types"])
+    return dict(**result, has_demo=bool(demo), sample=sample)
 
 
 @router.get("")
@@ -80,7 +101,7 @@ def train(course_id: int, uid: Owner, db: Database, plan: Training):
         raise HTTPException(400, "当前范围没有待巩固的错题。")
     if plan.mode == "weak":
         order = [t["name"] for t in data["topics"]]
-        selected.sort(key=lambda e: order.index(e["topic"]))
+        selected.sort(key=lambda e: order.index(e["topic"]) if e["topic"] in order else len(order))
     old = [e["question"] for e in selected[:5]]
     scope = {"retry": "原题重练", "variant": "举一反三", "weak": "薄弱点专项"}[plan.mode]
     db.commit()

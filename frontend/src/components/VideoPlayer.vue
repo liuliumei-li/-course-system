@@ -2,20 +2,21 @@
 import {onMounted,ref,watch,nextTick} from 'vue'
 import {http} from '@/api/client'
 const props=defineProps<{src:string;doc:number;start:number}>()
-defineEmits<{ask:[id:string]}>()
+const emit=defineEmits<{ask:[id:string];ready:[];failed:[];progress:[value:number]}>()
 type Segment={chunk_id:string;start:number;text:string}
 const rows=ref<Segment[]>([]),video=ref<HTMLVideoElement>(),list=ref<HTMLElement>()
 const active=ref(-1),duration=ref(0),status=ref('正在读取转写…')
 function time(n:number){return Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0')}
 function update(){
   const t=video.value?.currentTime??props.start
+  if(video.value?.readyState && Math.floor(t)!==props.start)emit('progress',Math.floor(t))
   active.value=rows.value.reduce((a,r,i)=>r.start<=t?i:a,-1)
 }
 function seek(seconds:number){
   if(!video.value)return
   duration.value=video.value.duration
   if(!video.value.readyState)return
-  video.value.currentTime=seconds
+  video.value.currentTime=seconds>=duration.value?0:seconds
   update()
 }
 watch(active,async()=>{await nextTick();list.value?.querySelector('.active')?.scrollIntoView({block:'nearest'})})
@@ -28,7 +29,7 @@ onMounted(async()=>{
 })
 </script>
 <template>
-<video ref="video" :src="src" controls preload="metadata" @loadedmetadata="seek(start)" @timeupdate="update"/>
+<video ref="video" :src="src" controls preload="metadata" @loadedmetadata="seek(start);emit('ready')" @error="emit('failed')" @timeupdate="update"/>
 <div v-if="rows.length">
   <el-button :disabled="active<=0" @click="seek(rows[active-1]!.start)">上一段</el-button>
   <el-button :disabled="active>=rows.length-1" @click="seek(rows[active+1]!.start)">下一段</el-button>

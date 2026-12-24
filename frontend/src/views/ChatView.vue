@@ -70,6 +70,11 @@ function applyLink(){
     position.value=Number(q.position)
   }
   if(chunk.value||position.value!=null)input.value='请讲解这部分的核心知识点。'
+  const excerpt=window.history.state?.readerSelection
+  if(position.value!=null && typeof excerpt==='string' && excerpt){
+    input.value='请结合本页上下文解释“'+excerpt.slice(0,400)+'”。'
+    nextTick(autoGrow)
+  }
   if(typeof q.topic==='string')input.value='请结合课件举例讲解：'+q.topic.slice(0,80)
 }
 watch(()=>route.fullPath,()=>{if(route.path.endsWith('/chat'))applyLink()})

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { ArrowRight, Right, ChatDotRound, EditPen, Notebook, Reading, User, CircleCheck } from '@element-plus/icons-vue'
 import { displayName, isTeacher } from '@/composables/auth'
 import { activeCourse } from '@/composables/workspace'
@@ -16,6 +17,7 @@ interface Learning {
   topics: { name:string; score:number }[]
 }
 const learning = ref<Learning>()
+const due=ref<{deadline:string;title:string;reminder:boolean;done:boolean;state:string}[]>([])
 const analytics = ref<CourseAnalytics>()
 const docs = ref<DocumentItem[]>([])
 const loading = ref(false)
@@ -42,6 +44,10 @@ watch(activeCourse, async (course,_,onCleanup)=>{
   let stale=false
   onCleanup(()=>{stale=true})
   docs.value=[]; analytics.value=undefined; learning.value=undefined
+  due.value=[]
+  if(course&&!isTeacher.value)void http.get<typeof due.value>(root.value+'/assignments').then(({data})=>{
+    if(!stale)due.value=data.filter(a=>!a.done&&a.state==='进行中').sort((a,b)=>a.deadline.localeCompare(b.deadline))
+  }).catch(()=>{if(!stale)ElMessage.warning('作业提醒暂时不可用')})
   error.value=''
   if (!course) return
   loading.value=true
@@ -74,6 +80,9 @@ watch(activeCourse, async (course,_,onCleanup)=>{
         <h2>{{ activeCourse.name }} · 课程概览</h2>
         <router-link to="/courses">全部课程 <el-icon><ArrowRight/></el-icon></router-link>
       </header>
+      <router-link v-if="due.length" :to="root+'/assignments'">
+        <el-alert :closable="false" :type="due.some(d=>d.reminder)?'warning':'info'" :title="(due.some(d=>d.reminder)?'教师提醒 · ':'')+due.length+' 份待交作业 · '+due[0]!.title+' 将于 '+new Date(due[0]!.deadline).toLocaleString('zh-CN')+' 截止 →'"/>
+      </router-link>
       <div class="columns" v-loading="loading">
         <section>
           <header><h2>最近课件</h2><router-link :to="root">查看全部 <el-icon><ArrowRight/></el-icon></router-link></header>
@@ -87,9 +96,10 @@ watch(activeCourse, async (course,_,onCleanup)=>{
         <section>
           <header><h2>{{ isTeacher?'教学概览':'学习概览' }}</h2><router-link :to="root+(isTeacher?'/analytics':'/learning?tab=analysis')">详细分析 <el-icon><ArrowRight/></el-icon></router-link></header>
           <div class="overview">
-            <div class="rate"><span>{{isTeacher?'索引完成率':'答题正确率'}}</span>
+            <div class="rate"><span>{{isTeacher?'知识库就绪率':'答题正确率'}}</span>
               <strong>{{ (isTeacher ? docs.length : learning?.overall.count) ? rate+'%' : '—' }}</strong>
               <el-progress :percentage="rate" :show-text="false" :stroke-width="6" />
+              <small v-if="isTeacher && docs.length">{{ indexed.length }}/{{ docs.length }} 份课件已可用于智能问答</small>
             </div>
             <div class="stats">
               <div v-for="s in stats" :key="s.label"><el-icon><component :is="s.icon"/></el-icon>{{s.label}}<b>{{s.value}}</b></div>
@@ -152,6 +162,7 @@ h3{font-size:15px;margin:16px 0 12px}
 .file:hover{color:var(--app-primary)}
 .overview{display:flex;align-items:center;gap:8%;padding:18px 0 24px;border-bottom:1px solid var(--app-border)}
 .rate{width:38%;font-size:14px;color:var(--app-text-2)}
+.rate small{display:block;margin-top:8px;font-size:12px;line-height:1.5;text-wrap:balance}
 strong{display:block;font-size:32px;color:var(--app-text);line-height:1.5;margin:4px 0 10px}
 .stats{flex:1;color:var(--app-text-2)}
 .stats>div{margin:8px 0;font-size:13px}

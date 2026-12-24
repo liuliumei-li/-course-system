@@ -91,6 +91,7 @@ onMounted(async () => {
         <el-button text @click="router.push(`/courses/${courseId}`)">← 返回资料</el-button>
         <h2>{{ data?.course_name ?? '学情监控' }}</h2>
         <el-tag size="small" type="warning">教师视角</el-tag>
+        <el-button type="primary" plain @click="router.push('/courses/'+courseId+'/assignments')">作业与成绩分析</el-button>
       </div>
       <div>
         <el-button v-if="hasDemo !== undefined" text :loading="updating" @click="toggleDemo">

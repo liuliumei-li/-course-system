@@ -4,10 +4,26 @@ import { getDocument, GlobalWorkerOptions, TextLayer, type PDFDocumentProxy } fr
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {getToken} from '@/composables/auth'
 GlobalWorkerOptions.workerSrc=worker
-const props=defineProps<{doc:number;position:number;text?:string;url:string}>()
-const emit=defineEmits<{page:[value:number]}>()
+const props=defineProps<{doc:number;position:number;text?:string;origin:number;resume?:boolean}>()
+const emit=defineEmits<{page:[value:number];ready:[];failed:[];ask:[text:string]}>()
 const page=ref(Math.max(1,props.position)), pages=ref(0),zoom=ref(1)
-const host=ref<HTMLDivElement>(), busy=ref(true),failure=ref(false)
+const host=ref<HTMLDivElement>(), busy=ref(true)
+const selected=ref('')
+function selectionChanged(){
+  const s=window.getSelection()
+  selected.value=s && !s.isCollapsed && host.value?.contains(s.anchorNode) && host.value.contains(s.focusNode)
+    ? s.toString().trim() : ''
+}
+function jump(e:Event){
+  const field=e.target as HTMLInputElement
+  const n=Number(field.value)
+  if(Number.isInteger(n)&&n>=1&&n<=pages.value)page.value=n
+  field.value=String(page.value)
+}
+let width=0
+const resize=new ResizeObserver(()=>{
+  if(host.value && width!==host.value.clientWidth)void render()
+})
 const groups=ref<HTMLElement[][]>([]), current=ref(0)
 const job=getDocument({url:'/api/documents/'+props.doc+'/file',httpHeaders:{Authorization:'Bearer '+getToken()},cMapUrl:'/pdf/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdf/standard_fonts/',wasmUrl:'/pdf/wasm/'})
 let pdf:PDFDocumentProxy|undefined, sequence=0
@@ -38,7 +54,9 @@ function move(delta:number){
   groups.value[current.value]?.[0]?.scrollIntoView({block:'center',inline:'nearest'})
 }
 async function render(){
-  if(!pdf||!host.value)return
+  if(!pdf||!host.value||host.value.clientWidth<=16)return
+  width=host.value.clientWidth
+  selected.value=''
   const seq=++sequence
   busy.value=true; groups.value=[];current.value=0
   try {
@@ -54,44 +72,64 @@ async function render(){
     box.append(canvas,layer)
     await p.render({canvas,viewport,transform:[density,0,0,density,0,0]}).promise
     if(seq!==sequence||!host.value)return
-    host.value.replaceChildren(box);host.value.scrollTop=0
+    host.value.replaceChildren(box);host.value.scrollTop=0;host.value.scrollLeft=0
+    emit('page',page.value)
+    emit('ready')
     const tl=new TextLayer({textContentSource:p.streamTextContent(),container:layer,viewport})
     try{await tl.render()}catch{return}
-    if(seq===sequence&&page.value===props.position)locate(tl.textDivs)
-  }catch{if(seq===sequence)failure.value=true}
+    if(seq===sequence&&page.value===props.origin)locate(tl.textDivs)
+  }catch{if(seq===sequence)emit('failed')}
   finally{if(seq===sequence)busy.value=false}
 }
-watch([page,zoom],()=>{emit('page',page.value);void render()})
+watch([page,zoom],()=>{void render()})
 onMounted(async()=>{
+  document.addEventListener('selectionchange',selectionChanged)
+  if(host.value)resize.observe(host.value)
   try{pdf=await job.promise;pages.value=pdf.numPages
-    if(page.value>pages.value){failure.value=true;busy.value=false;return}
+    if(page.value>pages.value){
+      if(props.resume)page.value=1
+      else emit('failed')
+      return
+    }
     await render()
-  }catch{failure.value=true;busy.value=false}
+  }catch{if(host.value)emit('failed')}
 })
-onBeforeUnmount(()=>{sequence++;void job.destroy()})
+onBeforeUnmount(()=>{
+  sequence++
+  document.removeEventListener('selectionchange',selectionChanged)
+  resize.disconnect()
+  void job.destroy()
+})
 </script>
 <template>
 <div class="viewer">
   <div class="controls">
     <el-button :disabled="page<=1" @click="page--">上一页</el-button>
-    <span>{{page}} / {{pages||'…'}}</span>
+    <input type="number" aria-label="跳转到页码" min="1" :max="pages" :value="page" @change="jump" @keydown.enter.prevent="jump"/>
+    <span>/ {{pages||'…'}} 页</span>
     <el-button :disabled="page>=pages" @click="page++">下一页</el-button>
     <el-button aria-label="缩小" :disabled="zoom<=0.65" @click="zoom-=0.2">−</el-button>
+    <el-button text title="恢复适合宽度" @click="zoom=1">{{Math.round(zoom*100)}}%</el-button>
     <el-button aria-label="放大" :disabled="zoom>=2.5" @click="zoom+=0.2">＋</el-button>
     <template v-if="groups.length">
       <el-button @click="move(-1)">上一处</el-button>{{current+1}} / {{groups.length}}<el-button @click="move(1)">下一处</el-button>
     </template>
   </div>
-  <small v-if="text && !failure && !groups.length && !busy && page===position">未匹配到可高亮文字，请对照引用片段核对本页。</small>
-  <iframe v-if="failure" :src="url+'#page='+page" title="课件原文"/>
-  <div v-else class="pages" ref="host" v-loading="busy"/>
+  <small v-if="text && !groups.length && !busy && page===origin">未匹配到可高亮文字，请对照引用片段核对本页。</small>
+  <div class="pages" ref="host" v-loading="busy"/>
+  <el-button v-if="selected" class="ask-selection" type="primary" @mousedown.prevent @click="emit('ask',selected)">
+    {{selected.length>400?'就前 400 字提问':'就选中文字提问'}}
+  </el-button>
 </div>
 </template>
 <style scoped>
-.viewer{display:flex;flex-direction:column;height:100%;min-height:0;gap:10px}
+.viewer{display:flex;flex-direction:column;height:100%;min-height:0;gap:10px;position:relative}
+.ask-selection{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);margin:0;box-shadow:0 3px 14px #14214144}
+.controls input{width:58px;height:32px;text-align:center;background:var(--el-bg-color);color:inherit;border:1px solid var(--el-border-color);border-radius:6px}
 .controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:14px}
 .controls .el-button{margin:0;padding:6px 10px}
-.pages,iframe{flex:1;border:none;overflow:auto;background:#e7ebf1;padding:8px}
+.pages{flex:1;overflow:auto;background:#e7ebf1;padding:8px;border-radius:8px;overscroll-behavior:contain}
+.pages :deep(.textLayer span::selection){background:#4579ff66;color:transparent}
 .pages :deep(.paper){margin:auto;position:relative;background:white}
 .pages :deep(canvas){width:100%;height:100%}
 .pages :deep(.textLayer){position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial;text-size-adjust:none;--min-font-size:1}

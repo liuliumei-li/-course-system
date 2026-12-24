@@ -397,7 +397,7 @@ onUnmounted(stopPolling)
     />
 
     <!-- 课件预览：视频用播放器，其余用浏览器内置 PDF 查看器 -->
-    <SourceReader v-if="preview" :course="courseId" :doc="preview.id" :video="preview.media_type==='video'" :position="preview.media_type==='video'?0:1" :title="preview.filename" @close="preview=undefined"/>
+    <SourceReader v-if="preview" resume :course="courseId" :doc="preview.id" :video="preview.media_type==='video'" :position="preview.media_type==='video'?0:1" :title="preview.filename" @close="preview=undefined"/>
   </div>
 </template>
 

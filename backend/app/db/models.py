@@ -273,6 +273,34 @@ class Message(Base):
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")
 
 
+class Assignment(Base):
+    __tablename__ = "assignments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(100))
+    questions: Mapped[list] = mapped_column(JSON)
+    roster: Mapped[list] = mapped_column(JSON, default=list)
+    demo: Mapped[bool] = mapped_column(default=False)
+    deadline: Mapped[datetime] = mapped_column(DateTime)
+    published: Mapped[datetime | None] = mapped_column(DateTime)
+    reminder: Mapped[datetime | None] = mapped_column(DateTime)
+    revision: Mapped[int] = mapped_column(default=1)
+    __mapper_args__ = {"version_id_col": revision}
+
+
+class AnswerSheet(Base):
+    __tablename__ = "answer_sheets"
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="CASCADE"), primary_key=True)
+    # 真实学生使用发布名单的用户编号，演示名单仅使用负数。
+    student_id: Mapped[int] = mapped_column(primary_key=True)
+    answers: Mapped[list] = mapped_column(JSON)
+    submitted: Mapped[datetime | None] = mapped_column(DateTime)
+    marks: Mapped[list | None] = mapped_column(JSON)
+    reviews: Mapped[list] = mapped_column(JSON, default=list)
+    revision: Mapped[int] = mapped_column(default=1)
+    __mapper_args__ = {"version_id_col": revision}
+
+
 class Practice(Base):
     """个人练习。试题和批改结果均为快照，提交后不可改分。"""
     __tablename__ = "practices"

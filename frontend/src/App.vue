@@ -22,6 +22,7 @@ const items = computed(() => [
     { title: '课件知识库', icon: FolderOpened, path: root.value },
     { title: '知识检索', icon: Search, path: root.value + '/search' },
     { title: isTeacher.value ? 'AI 教学助手' : '智能问答', icon: ChatDotRound, path: root.value + '/chat' },
+    { title: isTeacher.value ? '作业管理' : '我的作业', icon: Notebook, path: root.value + '/assignments' },
     ...(isTeacher.value ? [
       { title: '学情监控', icon: Histogram, path: root.value + '/analytics' },
     ] : [

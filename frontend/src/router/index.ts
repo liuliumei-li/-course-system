@@ -39,6 +39,11 @@ const router = createRouter({
       component: () => import('@/views/SearchView.vue'),
     },
     {
+      path: '/courses/:id/assignments',
+      name: 'assignments',
+      component: () => import('@/views/AssignmentsView.vue'),
+    },
+    {
       path: '/courses/:id/learning',
       name: 'learning',
       meta: { role: 'student' },

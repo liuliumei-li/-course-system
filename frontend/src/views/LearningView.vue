@@ -172,7 +172,7 @@ onMounted(() => run('正在整理记录…', async () => {
             <p>{{ e.question.explanation }}</p><p>{{ e.result.feedback }}</p>
             <blockquote>{{ e.question.source.text }}</blockquote>
           </details>
-          <button class="link" @click="locate(e.question.source)">{{ e.question.source.filename }} ·
+          <button v-if="e.question.source.document_id" class="link" @click="locate(e.question.source)">{{ e.question.source.filename }} ·
             {{ e.question.source.location_type === 'time' ? formatSeconds(e.question.source.location_value) : '第 ' + e.question.source.location_value + ' 页' }} ↗</button>
           <div class="tools">
             <template v-if="!data.sample">

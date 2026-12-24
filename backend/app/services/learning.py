@@ -94,7 +94,7 @@ BANK = [
 ]
 
 
-def simulate(db: Session, course: int):
+def demo_bank(db: Session, course: int):
     rows = db.execute(select(Chunk, Document.filename).join(Document).where(
         Document.course_id == course, Chunk.course_id == course, Document.status == "indexed"))
     # BANK 里的编号仅定位内置样本，实际课程按片段内容匹配，不依赖数据库主键。
@@ -105,7 +105,6 @@ def simulate(db: Session, course: int):
     meta = Path(__file__).resolve().parents[2] / "demo_data" / "vectors_meta.json"
     template = {(m["document_id"], m["chunk_index"]): signature(m["text"].partition("\n")[2])
                 for m in json.loads(meta.read_text(encoding="utf-8-sig"))}
-    rng = Random(2026)
     bank = []
     for i, (sample, pos, stem, right, wrong) in enumerate(BANK):
         match = index.get(template.get((sample, pos)))
@@ -128,6 +127,12 @@ def simulate(db: Session, course: int):
             q = dict(kind="short", stem=stem, options=[], answer=right)
             other = wrong
         bank.append(({**q, "source": source, "explanation": right}, other))
+    return bank
+
+
+def simulate(db: Session, course: int):
+    bank = demo_bank(db, course)
+    rng = Random(2026)
     students = []
     for student in range(10):
         records = []
